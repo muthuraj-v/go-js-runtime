@@ -12,13 +12,13 @@ type Engine struct {
 }
 
 func New() *Engine {
-	vm := goja.New()
-
-	setupConsole(vm)
-
-	return &Engine{
-		vm: vm,
+	e := &Engine{
+		vm: goja.New(),
 	}
+
+	setupConsole(e)
+
+	return e
 }
 
 func (e *Engine) Run(code string) (string, error) {
