@@ -9,6 +9,8 @@ type Engine struct {
 func New() *Engine {
 	vm := goja.New()
 
+	setupConsole(vm)
+
 	return &Engine{
 		vm: vm,
 	}

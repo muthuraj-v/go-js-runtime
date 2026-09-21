@@ -2,17 +2,15 @@ package main
 
 import (
 	"fmt"
-
-	"github.com/dop251/goja"
+	"js-runtime/engine"
 )
 
 func main() {
-	vm := goja.New()
+	js := engine.New()
 
-	value, err := vm.RunString(`
+	result, err := js.Run(`
 		const a = 10;
 		const b = 20;
-
 		a + b;
 	`)
 
@@ -21,5 +19,5 @@ func main() {
 		return
 	}
 
-	fmt.Println("Result:", value)
+	fmt.Println("Result:", result)
 }
