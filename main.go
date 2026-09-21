@@ -11,7 +11,7 @@ func main() {
 	result, err := js.Run(`
 		const a = 10;
 		const b = 20;
-		a + b;
+		console.log(a+b);
 	`)
 
 	if err != nil {

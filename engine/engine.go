@@ -1,9 +1,14 @@
 package engine
 
-import "github.com/dop251/goja"
+import (
+	"strings"
+
+	"github.com/dop251/goja"
+)
 
 type Engine struct {
-	vm *goja.Runtime
+	vm     *goja.Runtime
+	output strings.Builder
 }
 
 func New() *Engine {
@@ -16,6 +21,18 @@ func New() *Engine {
 	}
 }
 
-func (e *Engine) Run(code string) (goja.Value, error) {
-	return e.vm.RunString(code)
+func (e *Engine) Run(code string) (string, error) {
+	e.output.Reset()
+
+	_, err := e.vm.RunString(code)
+	if err != nil {
+		return "", err
+	}
+
+	return e.output.String(), nil
+}
+
+func (e *Engine) writeOutput(text string) {
+	e.output.WriteString(text)
+	e.output.WriteByte('\n')
 }
