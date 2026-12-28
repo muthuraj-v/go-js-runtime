@@ -6,6 +6,12 @@ import (
 	"github.com/dop251/goja"
 )
 
+// Result holds what a script printed via console.* alongside its last expression value.
+type Result struct {
+	Output string
+	Value  string
+}
+
 type Engine struct {
 	vm     *goja.Runtime
 	output strings.Builder
@@ -21,15 +27,20 @@ func New() *Engine {
 	return e
 }
 
-func (e *Engine) Run(code string) (string, error) {
+func (e *Engine) Run(code string) (Result, error) {
 	e.output.Reset()
 
-	_, err := e.vm.RunString(code)
+	val, err := e.vm.RunString(code)
 	if err != nil {
-		return "", err
+		return Result{}, err
 	}
 
-	return e.output.String(), nil
+	res := Result{Output: e.output.String()}
+	if val != nil && !goja.IsUndefined(val) {
+		res.Value = formatValue(val, true)
+	}
+
+	return res, nil
 }
 
 func (e *Engine) writeOutput(text string) {
