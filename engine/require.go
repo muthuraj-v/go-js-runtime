@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/dop251/goja"
+	"github.com/dop251/goja/parser"
 )
 
 func (e *Engine) setRootRequire(baseDir string) {
@@ -61,8 +62,15 @@ func (e *Engine) makeRequire(baseDir string) func(goja.FunctionCall) goja.Value 
 		// Cache before executing so circular require() calls receive the partial exports object.
 		e.modules[resolved] = mod
 
-		wrapped := "(function(exports, require, module, __filename, __dirname) {\n" + string(data) + "\n})"
-		prog, err := goja.Compile(resolved, wrapped, false)
+		src, _ := transformESMIfNeeded(resolved, string(data))
+		wrapped := "(function(exports, require, module, __filename, __dirname) {\n" + src + "\n})"
+		slashPath := filepath.ToSlash(resolved)
+		astProg, err := parser.ParseFile(nil, slashPath, wrapped, 0, parser.WithSourceMapLoader(loadSourceMap))
+		if err != nil {
+			delete(e.modules, resolved)
+			panic(e.vm.NewGoError(err))
+		}
+		prog, err := goja.CompileAST(astProg, false)
 		if err != nil {
 			delete(e.modules, resolved)
 			panic(e.vm.NewGoError(err))
@@ -108,8 +116,10 @@ func resolveModulePath(baseDir, spec string) (string, error) {
 	tryPaths := []string{
 		abs,
 		abs + ".js",
+		abs + ".mjs",
 		abs + ".json",
 		filepath.Join(abs, "index.js"),
+		filepath.Join(abs, "index.mjs"),
 		filepath.Join(abs, "index.json"),
 	}
 	for _, p := range tryPaths {
