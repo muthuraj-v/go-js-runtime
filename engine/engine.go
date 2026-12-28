@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -21,8 +22,8 @@ type Result struct {
 	Value  string
 }
 
-// Engine wraps a Goja VM with no CLI or UI dependencies so both the CLI and a
-// future Wails v3 editor can reuse it directly.
+// Engine wraps a Goja VM with no CLI or UI dependencies so it can be reused
+// directly inside other Go applications.
 type Engine struct {
 	vm         *goja.Runtime
 	output     strings.Builder
@@ -30,15 +31,27 @@ type Engine struct {
 	httpClient *http.Client
 	loop       *eventLoop
 	rejections *rejectionTracker
+	builtins   map[string]*goja.Object
+	modules    map[string]*goja.Object
+	args       []string
 }
 
-// New creates a ready-to-use JavaScript runtime with console, timers, and fetch registered.
+// New creates a ready-to-use JavaScript runtime with console, timers, fetch,
+// process, fs, path, and require registered.
 func New() *Engine {
 	e := &Engine{
 		httpClient: &http.Client{Timeout: 30 * time.Second},
 	}
 	e.Reset()
 	return e
+}
+
+// SetArgs configures process.argv for scripts executed by this runtime.
+func (e *Engine) SetArgs(args []string) {
+	e.args = append([]string(nil), args...)
+	if proc, ok := e.builtins["process"]; ok {
+		_ = proc.Set("argv", e.args)
+	}
 }
 
 // Reset replaces the underlying VM with a fresh state and clears buffered output.
@@ -54,11 +67,20 @@ func (e *Engine) Reset() {
 	e.output.Reset()
 	e.loop = newEventLoop(e)
 	e.rejections = newRejectionTracker()
+	e.builtins = make(map[string]*goja.Object)
+	e.modules = make(map[string]*goja.Object)
 
 	setupConsole(e)
 	setupTimers(e)
 	setupRejectionTracker(e)
 	setupFetch(e)
+	setupBuiltins(e)
+
+	if wd, err := os.Getwd(); err == nil {
+		e.setRootRequire(wd)
+	} else {
+		e.setRootRequire(".")
+	}
 }
 
 // SetTimeout sets the maximum duration a single Run call may execute (0 disables it).
@@ -67,8 +89,30 @@ func (e *Engine) SetTimeout(d time.Duration) {
 }
 
 // Run executes JavaScript source under the given script name (used in error stack traces)
-// and waits for queued microtasks, timers, and fetch requests to settle.
+// and waits for queued microtasks, timers, fetch requests, and top-level await to settle.
 func (e *Engine) Run(code, name string) (Result, error) {
+	baseDir := "."
+	if wd, err := os.Getwd(); err == nil {
+		baseDir = wd
+	}
+	return e.runWithBaseDir(code, name, baseDir, "")
+}
+
+// RunFile reads a JavaScript file from disk and executes it with require()
+// resolving relative imports from the file's directory.
+func (e *Engine) RunFile(path string) (Result, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return Result{}, err
+	}
+	data, err := os.ReadFile(absPath)
+	if err != nil {
+		return Result{}, err
+	}
+	return e.runWithBaseDir(string(data), path, filepath.Dir(absPath), absPath)
+}
+
+func (e *Engine) runWithBaseDir(code, name, baseDir, filename string) (Result, error) {
 	e.output.Reset()
 	e.rejections.reset()
 	e.loop.startRun(e.timeout)
@@ -76,6 +120,11 @@ func (e *Engine) Run(code, name string) (Result, error) {
 
 	if name == "" {
 		name = "<eval>"
+	}
+	e.setRootRequire(baseDir)
+	if filename != "" {
+		_ = e.vm.Set("__filename", filename)
+		_ = e.vm.Set("__dirname", baseDir)
 	}
 
 	var (
@@ -93,20 +142,52 @@ func (e *Engine) Run(code, name string) (Result, error) {
 		}()
 	}
 
-	val, err := e.vm.RunScript(name, code)
+	source, isTLA := prepareTopLevelAwait(name, code)
+	val, err := e.vm.RunScript(name, source)
 	if err == nil {
 		err = e.loop.drain()
 	}
+
+	var topPromise *goja.Promise
+	if err == nil && isTLA && val != nil {
+		if p, ok := val.Export().(*goja.Promise); ok {
+			topPromise = p
+			delete(e.rejections.unhandled, p)
+			if p.State() == goja.PromiseStateRejected {
+				err = fmt.Errorf("%s", formatValue(p.Result(), false))
+			}
+		}
+	}
+
 	if err == nil {
 		err = e.rejections.flush()
 	}
 
 	res := Result{Output: e.output.String()}
 	if err != nil {
+		var exitErr *ExitError
+		if errors.As(err, &exitErr) {
+			return res, exitErr
+		}
+		var interrupted *goja.InterruptedError
+		if errors.As(err, &interrupted) {
+			if inner, ok := interrupted.Value().(*ExitError); ok {
+				return res, inner
+			}
+		}
 		if timedOut.Load() || errors.Is(err, context.DeadlineExceeded) {
 			return res, fmt.Errorf("%w after %s", errTimeout, e.timeout)
 		}
 		return res, err
+	}
+
+	if isTLA {
+		if topPromise != nil && topPromise.State() == goja.PromiseStateFulfilled {
+			if pv := topPromise.Result(); pv != nil && !goja.IsUndefined(pv) {
+				res.Value = formatValue(pv, true)
+			}
+		}
+		return res, nil
 	}
 
 	if val != nil && !goja.IsUndefined(val) {
@@ -114,15 +195,6 @@ func (e *Engine) Run(code, name string) (Result, error) {
 	}
 
 	return res, nil
-}
-
-// RunFile reads a JavaScript file from disk and executes it.
-func (e *Engine) RunFile(path string) (Result, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return Result{}, err
-	}
-	return e.Run(string(data), path)
 }
 
 func (e *Engine) writeOutput(text string) {
