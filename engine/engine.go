@@ -25,19 +25,20 @@ type Result struct {
 // Engine wraps a Goja VM with no CLI or UI dependencies so it can be reused
 // directly inside other Go applications.
 type Engine struct {
-	vm         *goja.Runtime
-	output     strings.Builder
-	timeout    time.Duration
-	httpClient *http.Client
-	loop       *eventLoop
-	rejections *rejectionTracker
-	builtins   map[string]*goja.Object
-	modules    map[string]*goja.Object
-	args       []string
+	vm           *goja.Runtime
+	output       strings.Builder
+	timeout      time.Duration
+	httpClient   *http.Client
+	loop         *eventLoop
+	rejections   *rejectionTracker
+	builtins     map[string]*goja.Object
+	modules      map[string]*goja.Object
+	abortSignals map[*goja.Object]*abortState
+	args         []string
 }
 
 // New creates a ready-to-use JavaScript runtime with console, timers, fetch,
-// process, fs, path, and require registered.
+// Web globals, Buffer, EventEmitter, process, fs, path, require, ESM, and source maps.
 func New() *Engine {
 	e := &Engine{
 		httpClient: &http.Client{Timeout: 30 * time.Second},
@@ -69,12 +70,17 @@ func (e *Engine) Reset() {
 	e.rejections = newRejectionTracker()
 	e.builtins = make(map[string]*goja.Object)
 	e.modules = make(map[string]*goja.Object)
+	e.abortSignals = make(map[*goja.Object]*abortState)
 
+	setupSourceMaps(e)
 	setupConsole(e)
 	setupTimers(e)
 	setupRejectionTracker(e)
+	setupWebGlobals(e)
+	setupBuffer(e)
 	setupFetch(e)
 	setupBuiltins(e)
+	setupEvents(e)
 
 	if wd, err := os.Getwd(); err == nil {
 		e.setRootRequire(wd)
@@ -142,8 +148,21 @@ func (e *Engine) runWithBaseDir(code, name, baseDir, filename string) (Result, e
 		}()
 	}
 
-	source, isTLA := prepareTopLevelAwait(name, code)
-	val, err := e.vm.RunScript(name, source)
+	source := code
+	isESM := false
+	if transformed, ok := transformESMIfNeeded(name, code); ok {
+		isESM = true
+		source = "(function() {\nconst module = { exports: {} };\nconst exports = module.exports;\n" + transformed + "\nreturn module.exports;\n})()"
+	}
+
+	isTLA := false
+	if !isESM {
+		source, isTLA = prepareTopLevelAwait(name, source)
+	}
+
+	// Pass forward slashes so go-sourcemap's url.Parse doesn't fail on Windows backslashes.
+	scriptName := filepath.ToSlash(name)
+	val, err := e.vm.RunScript(scriptName, source)
 	if err == nil {
 		err = e.loop.drain()
 	}
@@ -187,6 +206,10 @@ func (e *Engine) runWithBaseDir(code, name, baseDir, filename string) (Result, e
 				res.Value = formatValue(pv, true)
 			}
 		}
+		return res, nil
+	}
+
+	if isESM {
 		return res, nil
 	}
 
