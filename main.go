@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
 	"go-js-runtime/engine"
@@ -18,6 +20,7 @@ func main() {
 Usage:
   go-js-runtime <file.js>            Run a JavaScript file
   go-js-runtime -e "<code>"          Run inline JavaScript
+  echo "<code>" | go-js-runtime      Run JavaScript from stdin
 
 Flags:
 `)
@@ -45,6 +48,25 @@ Flags:
 	// 2. File mode: go-js-runtime script.js
 	if flag.NArg() > 0 {
 		res, err := js.RunFile(flag.Arg(0))
+		printResult(res, false)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	// 3. Stdin pipe mode: echo "console.log('hi')" | go-js-runtime
+	if stat, err := os.Stdin.Stat(); err == nil && (stat.Mode()&os.ModeCharDevice) == 0 {
+		data, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error reading stdin:", err)
+			os.Exit(1)
+		}
+		// Strip UTF-8 BOM if PowerShell or another tool added one.
+		data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+
+		res, err := js.Run(string(data), "<stdin>")
 		printResult(res, false)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
