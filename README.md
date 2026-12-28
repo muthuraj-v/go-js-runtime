@@ -1,5 +1,7 @@
 # go-js-runtime
 
+[![CI](https://github.com/muthuraj-v/go-js-runtime/actions/workflows/ci.yml/badge.svg)](https://github.com/muthuraj-v/go-js-runtime/actions/workflows/ci.yml)
+
 I'm building a JavaScript runtime in **pure Go** — no browser, no Chromium, no V8/CGo. Just Go, curiosity, and a fun side project.
 
 Right now it sits on top of [Goja](https://github.com/dop251/goja) on purpose. First I want to run everything Goja can already do, hit its real limits myself, and then build the missing runtime features one by one (timers, event loop, `fetch`, `fs`, `require`, etc.). Later on, the plan is to plug the same `engine/` package into a **RunJS-style desktop editor using Wails v3**.
@@ -23,7 +25,7 @@ That's also why the `engine/` package stays completely separate from the CLI in 
 
 ## Quick Start
 
-Make sure you have Go installed, then run or build from the repo root:
+Grab a prebuilt binary for **Linux, macOS, or Windows** from the [Releases](https://github.com/muthuraj-v/go-js-runtime/releases) page, or build it from source with Go:
 
 ```bash
 go build -o go-js-runtime .
@@ -125,3 +127,20 @@ As I bump into real limitations or weird quirks, I'll jot them down here:
 - Goja gives you ES6+ language execution, not browser or Node APIs — no `setTimeout`, `fetch`, `fs`, or event loop out of the box.
 - Execution is single-threaded inside one VM instance; timeouts work via `vm.Interrupt(...)`.
 - *(More notes to add as Phase 2 starts.)*
+
+---
+
+## Releases
+
+Pushing a SemVer tag starting with `v` triggers GitHub Actions to run tests, build binaries for Linux/macOS/Windows (`amd64` and `arm64`), generate `checksums.txt`, and publish a GitHub Release with release notes:
+
+```bash
+git tag -a v1.0.1 -m "Release v1.0.1"
+git push origin v1.0.1
+```
+
+---
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
