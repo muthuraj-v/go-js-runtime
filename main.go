@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"go-js-runtime/engine"
 )
@@ -21,6 +23,7 @@ Usage:
   go-js-runtime <file.js>            Run a JavaScript file
   go-js-runtime -e "<code>"          Run inline JavaScript
   echo "<code>" | go-js-runtime      Run JavaScript from stdin
+  go-js-runtime                      Start interactive REPL
 
 Flags:
 `)
@@ -75,7 +78,48 @@ Flags:
 		return
 	}
 
-	flag.Usage()
+	// 4. Interactive REPL mode
+	runREPL(js)
+}
+
+func runREPL(js *engine.Engine) {
+	fmt.Println("go-js-runtime REPL (type .help for commands, .exit to quit)")
+
+	scanner := bufio.NewScanner(os.Stdin)
+	for {
+		fmt.Print("> ")
+		if !scanner.Scan() {
+			fmt.Println()
+			break
+		}
+
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+
+		switch line {
+		case ".exit", "exit":
+			return
+		case ".reset":
+			js.Reset()
+			fmt.Println("VM reset.")
+			continue
+		case ".help":
+			fmt.Println("Commands: .help, .reset, .exit")
+			continue
+		}
+
+		res, err := js.Run(line, "<repl>")
+		printResult(res, true)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		fmt.Fprintln(os.Stderr, "Input error:", err)
+	}
 }
 
 func printResult(res engine.Result, showValue bool) {
