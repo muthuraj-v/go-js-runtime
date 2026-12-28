@@ -12,9 +12,12 @@ import (
 	"go-js-runtime/engine"
 )
 
+var version = "dev"
+
 func main() {
 	evalCode := flag.String("e", "", "run inline JavaScript code")
 	timeout := flag.Duration("t", 0, "execution timeout (e.g. 5s, 200ms; 0 disables)")
+	showVersion := flag.Bool("v", false, "print version and exit")
 
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, `go-js-runtime — a pure Go JavaScript runtime (powered by Goja)
@@ -24,6 +27,7 @@ Usage:
   go-js-runtime -e "<code>"          Run inline JavaScript
   echo "<code>" | go-js-runtime      Run JavaScript from stdin
   go-js-runtime                      Start interactive REPL
+  go-js-runtime -v                   Print version
 
 Flags:
 `)
@@ -31,6 +35,11 @@ Flags:
 	}
 
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("go-js-runtime %s\n", version)
+		return
+	}
 
 	js := engine.New()
 	if *timeout > 0 {
