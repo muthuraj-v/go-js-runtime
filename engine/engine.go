@@ -27,15 +27,19 @@ func New() *Engine {
 	return e
 }
 
-func (e *Engine) Run(code string) (Result, error) {
+// Run executes JavaScript source under the given script name (used in error stack traces).
+func (e *Engine) Run(code, name string) (Result, error) {
 	e.output.Reset()
-
-	val, err := e.vm.RunString(code)
-	if err != nil {
-		return Result{}, err
+	if name == "" {
+		name = "<eval>"
 	}
 
+	val, err := e.vm.RunScript(name, code)
 	res := Result{Output: e.output.String()}
+	if err != nil {
+		return res, err
+	}
+
 	if val != nil && !goja.IsUndefined(val) {
 		res.Value = formatValue(val, true)
 	}
