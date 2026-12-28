@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -22,23 +24,41 @@ type Result struct {
 // Engine wraps a Goja VM with no CLI or UI dependencies so both the CLI and a
 // future Wails v3 editor can reuse it directly.
 type Engine struct {
-	vm      *goja.Runtime
-	output  strings.Builder
-	timeout time.Duration
+	vm         *goja.Runtime
+	output     strings.Builder
+	timeout    time.Duration
+	httpClient *http.Client
+	loop       *eventLoop
+	rejections *rejectionTracker
 }
 
-// New creates a ready-to-use JavaScript runtime with console helpers registered.
+// New creates a ready-to-use JavaScript runtime with console, timers, and fetch registered.
 func New() *Engine {
-	e := &Engine{}
+	e := &Engine{
+		httpClient: &http.Client{Timeout: 30 * time.Second},
+	}
 	e.Reset()
 	return e
 }
 
 // Reset replaces the underlying VM with a fresh state and clears buffered output.
 func (e *Engine) Reset() {
+	if e.loop != nil {
+		e.loop.cancelAll()
+	}
+	if e.httpClient == nil {
+		e.httpClient = &http.Client{Timeout: 30 * time.Second}
+	}
+
 	e.vm = goja.New()
 	e.output.Reset()
+	e.loop = newEventLoop(e)
+	e.rejections = newRejectionTracker()
+
 	setupConsole(e)
+	setupTimers(e)
+	setupRejectionTracker(e)
+	setupFetch(e)
 }
 
 // SetTimeout sets the maximum duration a single Run call may execute (0 disables it).
@@ -46,9 +66,14 @@ func (e *Engine) SetTimeout(d time.Duration) {
 	e.timeout = d
 }
 
-// Run executes JavaScript source under the given script name (used in error stack traces).
+// Run executes JavaScript source under the given script name (used in error stack traces)
+// and waits for queued microtasks, timers, and fetch requests to settle.
 func (e *Engine) Run(code, name string) (Result, error) {
 	e.output.Reset()
+	e.rejections.reset()
+	e.loop.startRun(e.timeout)
+	defer e.loop.cancelAll()
+
 	if name == "" {
 		name = "<eval>"
 	}
@@ -69,10 +94,16 @@ func (e *Engine) Run(code, name string) (Result, error) {
 	}
 
 	val, err := e.vm.RunScript(name, code)
-	res := Result{Output: e.output.String()}
+	if err == nil {
+		err = e.loop.drain()
+	}
+	if err == nil {
+		err = e.rejections.flush()
+	}
 
+	res := Result{Output: e.output.String()}
 	if err != nil {
-		if timedOut.Load() {
+		if timedOut.Load() || errors.Is(err, context.DeadlineExceeded) {
 			return res, fmt.Errorf("%w after %s", errTimeout, e.timeout)
 		}
 		return res, err
