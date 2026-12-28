@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -30,23 +31,41 @@ func (e *Engine) fetch(call goja.FunctionCall) goja.Value {
 		return e.vm.ToValue(promise)
 	}
 
-	method, headers, body := parseFetchOptions(call.Argument(1))
+	method, headers, body, signal := parseFetchOptions(call.Argument(1))
+
+	var sigState *abortState
+	if signal != nil {
+		if st, ok := e.abortSignals[signal]; ok {
+			sigState = st
+			if sigState.aborted {
+				abortErr := e.vm.NewGoError(fmt.Errorf("AbortError: %s", formatValue(sigState.reason, false)))
+				_ = abortErr.Set("name", "AbortError")
+				_ = reject(abortErr)
+				return e.vm.ToValue(promise)
+			}
+		}
+	}
 
 	// Capture per-run values before spawning the HTTP goroutine so it never reads Engine fields concurrently.
 	l := e.loop
-	ctx := l.ctx
+	reqCtx, cancelReq := context.WithCancel(l.ctx)
+	if sigState != nil {
+		sigState.cancels = append(sigState.cancels, cancelReq)
+	}
 	tasks := l.tasks
-	done := ctx.Done()
+	done := l.ctx.Done()
 	client := e.httpClient
 	l.active++
 
 	go func() {
+		defer cancelReq()
+
 		var bodyReader io.Reader
 		if body != "" {
 			bodyReader = strings.NewReader(body)
 		}
 
-		req, err := http.NewRequestWithContext(ctx, method, rawURL, bodyReader)
+		req, err := http.NewRequestWithContext(reqCtx, method, rawURL, bodyReader)
 		if err == nil {
 			for k, v := range headers {
 				req.Header.Set(k, v)
@@ -72,6 +91,11 @@ func (e *Engine) fetch(call goja.FunctionCall) goja.Value {
 		task := func() error {
 			l.active--
 			if err != nil {
+				if sigState != nil && sigState.aborted {
+					abortErr := e.vm.NewGoError(fmt.Errorf("AbortError: %s", formatValue(sigState.reason, false)))
+					_ = abortErr.Set("name", "AbortError")
+					return reject(abortErr)
+				}
 				return reject(e.vm.NewGoError(err))
 			}
 			return resolve(buildResponseObj(e.vm, resp, respBody))
@@ -86,14 +110,14 @@ func (e *Engine) fetch(call goja.FunctionCall) goja.Value {
 	return e.vm.ToValue(promise)
 }
 
-func parseFetchOptions(v goja.Value) (method string, headers map[string]string, body string) {
+func parseFetchOptions(v goja.Value) (method string, headers map[string]string, body string, signal *goja.Object) {
 	method = http.MethodGet
 	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
-		return method, nil, ""
+		return method, nil, "", nil
 	}
 	obj, ok := v.(*goja.Object)
 	if !ok {
-		return method, nil, ""
+		return method, nil, "", nil
 	}
 
 	if m := obj.Get("method"); m != nil && !goja.IsUndefined(m) && !goja.IsNull(m) {
@@ -118,7 +142,13 @@ func parseFetchOptions(v goja.Value) (method string, headers map[string]string, 
 		body = b.String()
 	}
 
-	return method, headers, body
+	if s := obj.Get("signal"); s != nil && !goja.IsUndefined(s) && !goja.IsNull(s) {
+		if sObj, ok := s.(*goja.Object); ok {
+			signal = sObj
+		}
+	}
+
+	return method, headers, body, signal
 }
 
 func buildResponseObj(vm *goja.Runtime, resp *http.Response, body []byte) *goja.Object {
