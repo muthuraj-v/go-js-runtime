@@ -1,27 +1,66 @@
 package main
 
 import (
+	"flag"
 	"fmt"
+	"os"
 
 	"go-js-runtime/engine"
 )
 
 func main() {
+	evalCode := flag.String("e", "", "run inline JavaScript code")
+	timeout := flag.Duration("t", 0, "execution timeout (e.g. 5s, 200ms; 0 disables)")
+
+	flag.Usage = func() {
+		fmt.Fprintf(os.Stderr, `go-js-runtime — a pure Go JavaScript runtime (powered by Goja)
+
+Usage:
+  go-js-runtime <file.js>            Run a JavaScript file
+  go-js-runtime -e "<code>"          Run inline JavaScript
+
+Flags:
+`)
+		flag.PrintDefaults()
+	}
+
+	flag.Parse()
+
 	js := engine.New()
+	if *timeout > 0 {
+		js.SetTimeout(*timeout)
+	}
 
-	res, err := js.Run(`
-		const a = 10;
-		const b = 20;
-		console.log(a+b);
-	`, "<eval>")
-
-	if err != nil {
-		fmt.Println("Error:", err)
+	// 1. Inline eval mode: go-js-runtime -e "console.log(1 + 2)"
+	if *evalCode != "" {
+		res, err := js.Run(*evalCode, "<eval>")
+		printResult(res, true)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
 		return
 	}
 
-	fmt.Print(res.Output)
-	if res.Value != "" {
-		fmt.Println("Result:", res.Value)
+	// 2. File mode: go-js-runtime script.js
+	if flag.NArg() > 0 {
+		res, err := js.RunFile(flag.Arg(0))
+		printResult(res, false)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	flag.Usage()
+}
+
+func printResult(res engine.Result, showValue bool) {
+	if res.Output != "" {
+		fmt.Print(res.Output)
+	}
+	if showValue && res.Value != "" {
+		fmt.Println(res.Value)
 	}
 }
