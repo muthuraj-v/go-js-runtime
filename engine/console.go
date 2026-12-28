@@ -2,51 +2,33 @@ package engine
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/dop251/goja"
 )
 
 func setupConsole(e *Engine) {
+	logWithPrefix := func(prefix string) func(goja.FunctionCall) goja.Value {
+		return func(call goja.FunctionCall) goja.Value {
+			parts := make([]string, 0, len(call.Arguments))
+			for _, arg := range call.Arguments {
+				parts = append(parts, fmt.Sprint(arg.Export()))
+			}
+
+			line := strings.Join(parts, " ")
+			if prefix != "" {
+				line = prefix + " " + line
+			}
+			e.writeOutput(line)
+
+			return goja.Undefined()
+		}
+	}
+
 	console := map[string]interface{}{
-
-		"log": func(call goja.FunctionCall) goja.Value {
-
-			values := make([]interface{}, 0, len(call.Arguments))
-
-			for _, arg := range call.Arguments {
-				values = append(values, arg.Export())
-			}
-
-			e.writeOutput(fmt.Sprintln(values...))
-
-			return goja.Undefined()
-		},
-
-		"error": func(call goja.FunctionCall) goja.Value {
-
-			values := make([]interface{}, 0, len(call.Arguments))
-
-			for _, arg := range call.Arguments {
-				values = append(values, arg.Export())
-			}
-
-			e.writeOutput("[ERROR] " + fmt.Sprintln(values...))
-
-			return goja.Undefined()
-		},
-
-		"warn": func(call goja.FunctionCall) goja.Value {
-
-			values := make([]interface{}, 0, len(call.Arguments))
-
-			for _, arg := range call.Arguments {
-				values = append(values, arg.Export())
-			}
-
-			e.writeOutput("[WARN] " + fmt.Sprintln(values...))
-
-			return goja.Undefined()
-		},
+		"log":   logWithPrefix(""),
+		"warn":  logWithPrefix("[WARN]"),
+		"error": logWithPrefix("[ERROR]"),
 	}
 
 	e.vm.Set("console", console)
