@@ -17,14 +17,18 @@ type Engine struct {
 	output strings.Builder
 }
 
+// New creates a ready-to-use JavaScript runtime with console helpers registered.
 func New() *Engine {
-	e := &Engine{
-		vm: goja.New(),
-	}
-
-	setupConsole(e)
-
+	e := &Engine{}
+	e.Reset()
 	return e
+}
+
+// Reset replaces the underlying VM with a fresh state and clears buffered output.
+func (e *Engine) Reset() {
+	e.vm = goja.New()
+	e.output.Reset()
+	setupConsole(e)
 }
 
 // Run executes JavaScript source under the given script name (used in error stack traces).
