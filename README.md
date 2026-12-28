@@ -2,24 +2,25 @@
 
 [![CI](https://github.com/muthuraj-v/go-js-runtime/actions/workflows/ci.yml/badge.svg)](https://github.com/muthuraj-v/go-js-runtime/actions/workflows/ci.yml)
 
-I'm building a JavaScript runtime in **pure Go** — no browser, no Chromium, no V8/CGo. Just Go, curiosity, and a fun side project.
+A reusable JavaScript runtime and CLI built in **pure Go** — no browser, no Chromium, no V8/CGo.
 
-Right now it sits on top of [Goja](https://github.com/dop251/goja) on purpose. First I want to run everything Goja can already do, hit its real limits myself, and then build the missing runtime features one by one (timers, event loop, `fetch`, `fs`, `require`, etc.). Later on, the plan is to plug the same `engine/` package into a **RunJS-style desktop editor using Wails v3**.
-
-That's also why the `engine/` package stays completely separate from the CLI in `main.go` — no `os.Stdout`, no UI code inside the engine.
+It starts on top of [Goja](https://github.com/dop251/goja) on purpose: first push everything Goja can do, hit its real limits firsthand, and build the missing runtime APIs one by one in Go. The `engine/` package stays completely separate from `main.go` (no `os.Stdout` or CLI logic inside the runtime) so it can be embedded cleanly in any other Go project.
 
 ---
 
 ## What Works Right Now
 
-- Pure Go CLI (just the standard library + Goja)
-- Run a `.js` file
-- Run inline code with `-e`
-- Pipe code in from stdin
-- Interactive REPL (keeps variables alive until you type `.reset` or `.exit`)
-- `console.log`, `console.info`, `console.warn`, `console.error`, `console.clear`
-- Optional execution timeout (`-t 5s`) so an accidental `while (true) {}` won't hang your terminal
-- Unit tests for the engine
+- Pure Go CLI (standard library + Goja only)
+- Run a `.js` file (with script arguments in `process.argv`), inline code with `-e`, piped stdin, or interactive REPL
+- Single-goroutine event loop with `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, and `queueMicrotask`
+- Unhandled promise rejection tracking (exits with code `1` when a rejection isn't caught)
+- Top-level `await` (via Goja's parser; normal scripts and REPL state stay untouched)
+- `fetch(url, options?)` backed by Go's `net/http` (`ok`, `status`, `statusText`, `url`, `headers.get()`, `text()`, `json()`, `arrayBuffer()`)
+- CommonJS `require()` (built-ins, `node:` prefix, relative `.js`/`.json`/`index.js`, caching, circular modules)
+- Built-in `fs` (sync + `fs.promises`), `path`, and `process` (`argv`, `env`, `cwd`, `chdir`, `platform`, `arch`, `pid`, `exit`)
+- `console.log`, `info`, `warn`, `error`, `clear`, `dir`, `assert`, `time`/`timeEnd`, `count`/`countReset`, `trace`, `table`
+- Optional execution timeout (`-t 5s`) for both sync loops and hung async operations
+- Version flag (`-v`) and unit tests (including auto-running every script in `examples/`)
 
 ---
 
@@ -52,6 +53,8 @@ On Windows PowerShell:
 ```powershell
 go build -o go-js-runtime.exe .
 .\go-js-runtime.exe examples\hello.js
+.\go-js-runtime.exe examples\timers_and_microtasks.js
+.\go-js-runtime.exe examples\modules_and_fs.js
 .\go-js-runtime.exe -e "const x = 21; console.log('hi', { x }); x * 2"
 "console.log(10 + 20)" | .\go-js-runtime.exe
 .\go-js-runtime.exe -t 200ms -e "while (true) {}"
@@ -73,13 +76,18 @@ go-js-runtime/
 ├── main.go                       # CLI entrypoint (file, -e, stdin, REPL, -v)
 ├── engine/
 │   ├── engine.go                 # Goja VM wrapper, Run, RunFile, Reset, timeout
-│   ├── console.go                # console.* implementation & value formatting
+│   ├── console.go                # console.* implementation & formatting
 │   ├── eventloop.go              # single-goroutine event loop & microtask queue
 │   ├── timers.go                 # setTimeout, setInterval, clear*, queueMicrotask
 │   ├── rejections.go             # unhandled promise rejection tracker
 │   ├── fetch.go                  # fetch() backed by net/http & vm.NewPromise()
-│   ├── engine_test.go            # core engine & console unit tests
+│   ├── toplevel_await.go         # top-level await detection via Goja parser
+│   ├── builtins.go               # path, fs (sync + promises), and process
+│   ├── require.go                # CommonJS require() module loader
+│   ├── engine_test.go            # core engine & console tests
+│   ├── console_test.go           # console extras tests
 │   ├── async_test.go             # event loop, timer, rejection & fetch tests
+│   ├── runtime_test.go           # top-level await, builtins & require tests
 │   └── examples_test.go          # runs every script in examples/
 ├── examples/
 │   ├── hello.js                  # quick sample script
@@ -87,6 +95,7 @@ go-js-runtime/
 │   ├── closures_and_arrays.js    # closures, map/filter/reduce, recursion, JSON
 │   ├── errors_and_stacks.js      # try/catch/finally, custom Error, stack traces
 │   ├── timers_and_microtasks.js  # event loop ordering & interval demo
+│   ├── modules_and_fs.js         # require(), path, process, fs, console extras
 │   └── limits_probe.js           # checks which APIs exist vs missing
 ├── go.mod
 ├── LICENSE
@@ -97,7 +106,7 @@ go-js-runtime/
 
 ## Step-by-Step Roadmap
 
-### Phase 1 — CLI & Clean Engine (Now)
+### Phase 1 — CLI & Clean Engine
 - [x] Wrap Goja inside `engine/` with `Run`, `RunFile`, `Reset`, and timeout support
 - [x] Fix console formatting (single newlines, readable objects/arrays/null/undefined)
 - [x] Build a simple CLI supporting file, `-e`, stdin, and REPL
@@ -105,28 +114,27 @@ go-js-runtime/
 - [x] Run `go test ./...` and keep adding small scripts as I experiment
 
 ### Phase 2 — Real Runtime Features on Top of Goja
-Goja is a JS engine, not a full runtime like Node or Deno. Next step is building the stuff it doesn't ship with:
+Goja is a JS engine, not a full runtime. Here's the runtime layer built directly in pure Go:
 - [x] Event loop (task queue + microtask draining)
 - [x] `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask`
-- [x] Check how `Promise` and `async`/`await` behave with our event loop (plus unhandled rejection tracking)
+- [x] `Promise` handling + unhandled rejection tracking
+- [x] Top-level `await`
 - [x] `fetch()` backed by Go's `net/http` (with `text()`, `json()`, `arrayBuffer()`, and case-insensitive `headers.get()`)
-- [ ] Module loading (`require()` first, then look at ES modules)
-- [ ] Basic `fs` (read/write files) and `process` (`argv`, `env`, `cwd`, `exit`)
-- [ ] Better stack traces / error formatting
+- [x] CommonJS `require()` module loader (`.js`, `.json`, `index.js`, caching, circular modules, `node:` prefix)
+- [x] Built-in `fs` (sync + `fs.promises`), `path`, and `process` (`argv`, `env`, `cwd`, `chdir`, `platform`, `arch`, `pid`, `exit`)
+- [x] Extended `console.*` (`dir`, `assert`, `time`/`timeEnd`, `count`/`countReset`, `trace`, `table`)
+- [ ] Web standard globals (`URL`, `URLSearchParams`, `TextEncoder`/`TextDecoder`, `atob`/`btoa`, `AbortController`, `performance.now`, `crypto.randomUUID`, `structuredClone`)
+- [ ] `Buffer` and `EventEmitter`
+- [ ] ES modules (`import`/`export`) and source maps support
+- [ ] Better stack traces / error formatting & optional `--profile` flag (via Goja's built-in profiler)
 
 ### Phase 3 — Hit Goja's Real Limits
 - [ ] Keep notes on what works smoothly, what's missing, and what gets slow
 - [ ] Test bigger scripts and popular pure-JS snippets
-- [ ] Decide which parts are worth keeping on Goja and which ones I want to write myself
+- [ ] Explore optional TypeScript/JSX transpilation later (keeping pure Goja for now)
+- [ ] Decide which parts are worth keeping on Goja and which ones to write from scratch
 
-### Phase 4 — RunJS-Style Desktop Editor (Wails v3)
-- [ ] Wrap `engine/` inside a Wails v3 desktop app
-- [ ] Editor on the left, live output on the right
-- [ ] Auto-run as you type (with timeout so loops don't freeze the UI)
-- [ ] Show console logs and expression results side by side
-- [ ] Tabs / saved scratchpads
-
-### Phase 5 — Build My Own JS Pieces
+### Phase 4 — Build My Own JS Pieces
 - [ ] Experiment with writing my own lexer, parser, AST, and interpreter/VM pieces for fun
 - [ ] Compare how my own code behaves against Goja
 
@@ -134,12 +142,12 @@ Goja is a JS engine, not a full runtime like Node or Deno. Next step is building
 
 ## Notes & Goja Limits (Running Log)
 
-As I bump into real limitations or weird quirks, I'll jot them down here:
-
-- Goja gives you ES6+ language execution, not browser or Node APIs — `setTimeout`, `fetch`, `fs`, and the event loop all have to be supplied by Go.
-- Goja's `Runtime` and `vm.NewPromise()` resolve/reject functions are **not** goroutine-safe, so timers and `net/http` do their blocking work in background goroutines and send callbacks back to the single event-loop goroutine over a channel.
+- Goja gives you ES6+ language execution, not browser or Node APIs — timers, `fetch`, `fs`, `path`, `process`, `require`, and the event loop all have to be supplied by Go.
+- Goja's `Runtime` and `vm.NewPromise()` resolve/reject functions are **not** goroutine-safe, so timers, async `fs`, and `net/http` do blocking work in background goroutines and post callbacks back to the single event-loop goroutine over a channel.
 - Execution timeouts cover both synchronous loops (`vm.Interrupt(...)`) and async hangs (`context.WithTimeout` cancelling timers and in-flight HTTP requests).
-- Unhandled promise rejections are caught with `vm.SetPromiseRejectionTracker(...)` and returned as an error (exit code `1`), matching Node 15+.
+- Unhandled promise rejections are caught with `vm.SetPromiseRejectionTracker(...)` and returned as an error (exit code `1`).
+- Top-level `await` is detected using `goja.Parse` so normal scripts and REPL declarations stay completely untouched.
+- `process.exit(code)` uses `vm.Interrupt(&ExitError{Code: code})` so JS `try/catch` blocks cannot swallow it and callers of `engine` decide how to handle exit codes.
 
 ---
 
@@ -148,8 +156,8 @@ As I bump into real limitations or weird quirks, I'll jot them down here:
 Pushing a SemVer tag starting with `v` triggers GitHub Actions to run tests, build binaries for Linux/macOS/Windows (`amd64` and `arm64`), generate `checksums.txt`, and publish a GitHub Release with release notes:
 
 ```bash
-git tag -a v1.0.1 -m "Release v1.0.1"
-git push origin v1.0.1
+git tag -a v1.1.0 -m "Release v1.1.0"
+git push origin v1.1.0
 ```
 
 ---
