@@ -1,5 +1,5 @@
-// Safe probe showing which JS/runtime APIs exist in Goja right now
-// and which ones are missing (our roadmap for Phase 2+).
+// Safe probe showing which JS/runtime APIs exist right now
+// and which ones are still missing (upcoming Phase 2+ work).
 
 const globalsToCheck = [
   "console",
