@@ -27,8 +27,13 @@ func setupConsole(e *Engine) {
 
 	console := map[string]interface{}{
 		"log":   logWithPrefix(""),
+		"info":  logWithPrefix("[INFO]"),
 		"warn":  logWithPrefix("[WARN]"),
 		"error": logWithPrefix("[ERROR]"),
+		"clear": func(call goja.FunctionCall) goja.Value {
+			e.output.Reset()
+			return goja.Undefined()
+		},
 	}
 
 	e.vm.Set("console", console)
