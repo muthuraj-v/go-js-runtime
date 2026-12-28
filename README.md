@@ -70,18 +70,24 @@ Inside the REPL:
 
 ```text
 go-js-runtime/
-├── main.go                     # CLI entrypoint (file, -e, stdin, REPL, -v)
+├── main.go                       # CLI entrypoint (file, -e, stdin, REPL, -v)
 ├── engine/
-│   ├── engine.go               # Goja VM wrapper, Run, RunFile, Reset, timeout
-│   ├── console.go              # console.* implementation & value formatting
-│   ├── engine_test.go          # unit tests
-│   └── examples_test.go        # runs every script in examples/
+│   ├── engine.go                 # Goja VM wrapper, Run, RunFile, Reset, timeout
+│   ├── console.go                # console.* implementation & value formatting
+│   ├── eventloop.go              # single-goroutine event loop & microtask queue
+│   ├── timers.go                 # setTimeout, setInterval, clear*, queueMicrotask
+│   ├── rejections.go             # unhandled promise rejection tracker
+│   ├── fetch.go                  # fetch() backed by net/http & vm.NewPromise()
+│   ├── engine_test.go            # core engine & console unit tests
+│   ├── async_test.go             # event loop, timer, rejection & fetch tests
+│   └── examples_test.go          # runs every script in examples/
 ├── examples/
-│   ├── hello.js                # quick sample script
-│   ├── es6_features.js         # classes, Map/Set, Symbol, optional chaining
-│   ├── closures_and_arrays.js  # closures, map/filter/reduce, recursion, JSON
-│   ├── errors_and_stacks.js    # try/catch/finally, custom Error, stack traces
-│   └── limits_probe.js         # checks which APIs exist vs missing in Goja
+│   ├── hello.js                  # quick sample script
+│   ├── es6_features.js           # classes, Map/Set, Symbol, optional chaining
+│   ├── closures_and_arrays.js    # closures, map/filter/reduce, recursion, JSON
+│   ├── errors_and_stacks.js      # try/catch/finally, custom Error, stack traces
+│   ├── timers_and_microtasks.js  # event loop ordering & interval demo
+│   └── limits_probe.js           # checks which APIs exist vs missing
 ├── go.mod
 ├── LICENSE
 └── README.md
@@ -100,10 +106,10 @@ go-js-runtime/
 
 ### Phase 2 — Real Runtime Features on Top of Goja
 Goja is a JS engine, not a full runtime like Node or Deno. Next step is building the stuff it doesn't ship with:
-- [ ] Event loop (task queue + microtask draining)
-- [ ] `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask`
-- [ ] Check how `Promise` and `async`/`await` behave with our event loop
-- [ ] `fetch()` backed by Go's `net/http`
+- [x] Event loop (task queue + microtask draining)
+- [x] `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask`
+- [x] Check how `Promise` and `async`/`await` behave with our event loop (plus unhandled rejection tracking)
+- [x] `fetch()` backed by Go's `net/http` (with `text()`, `json()`, `arrayBuffer()`, and case-insensitive `headers.get()`)
 - [ ] Module loading (`require()` first, then look at ES modules)
 - [ ] Basic `fs` (read/write files) and `process` (`argv`, `env`, `cwd`, `exit`)
 - [ ] Better stack traces / error formatting
@@ -130,9 +136,10 @@ Goja is a JS engine, not a full runtime like Node or Deno. Next step is building
 
 As I bump into real limitations or weird quirks, I'll jot them down here:
 
-- Goja gives you ES6+ language execution, not browser or Node APIs — no `setTimeout`, `fetch`, `fs`, or event loop out of the box.
-- Execution is single-threaded inside one VM instance; timeouts work via `vm.Interrupt(...)`.
-- *(More notes to add as Phase 2 starts.)*
+- Goja gives you ES6+ language execution, not browser or Node APIs — `setTimeout`, `fetch`, `fs`, and the event loop all have to be supplied by Go.
+- Goja's `Runtime` and `vm.NewPromise()` resolve/reject functions are **not** goroutine-safe, so timers and `net/http` do their blocking work in background goroutines and send callbacks back to the single event-loop goroutine over a channel.
+- Execution timeouts cover both synchronous loops (`vm.Interrupt(...)`) and async hangs (`context.WithTimeout` cancelling timers and in-flight HTTP requests).
+- Unhandled promise rejections are caught with `vm.SetPromiseRejectionTracker(...)` and returned as an error (exit code `1`), matching Node 15+.
 
 ---
 
