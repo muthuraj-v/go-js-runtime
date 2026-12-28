@@ -70,14 +70,20 @@ Inside the REPL:
 
 ```text
 go-js-runtime/
-├── main.go              # CLI entrypoint (file, -e, stdin, REPL)
+├── main.go                     # CLI entrypoint (file, -e, stdin, REPL, -v)
 ├── engine/
-│   ├── engine.go        # Goja VM wrapper, Run, RunFile, Reset, timeout
-│   ├── console.go       # console.* implementation & value formatting
-│   └── engine_test.go   # unit tests
+│   ├── engine.go               # Goja VM wrapper, Run, RunFile, Reset, timeout
+│   ├── console.go              # console.* implementation & value formatting
+│   ├── engine_test.go          # unit tests
+│   └── examples_test.go        # runs every script in examples/
 ├── examples/
-│   └── hello.js         # sample script to play with
+│   ├── hello.js                # quick sample script
+│   ├── es6_features.js         # classes, Map/Set, Symbol, optional chaining
+│   ├── closures_and_arrays.js  # closures, map/filter/reduce, recursion, JSON
+│   ├── errors_and_stacks.js    # try/catch/finally, custom Error, stack traces
+│   └── limits_probe.js         # checks which APIs exist vs missing in Goja
 ├── go.mod
+├── LICENSE
 └── README.md
 ```
 
@@ -90,7 +96,7 @@ go-js-runtime/
 - [x] Fix console formatting (single newlines, readable objects/arrays/null/undefined)
 - [x] Build a simple CLI supporting file, `-e`, stdin, and REPL
 - [x] Add basic unit tests and an example script
-- [ ] Run `go test ./...` and keep adding small scripts as I experiment
+- [x] Run `go test ./...` and keep adding small scripts as I experiment
 
 ### Phase 2 — Real Runtime Features on Top of Goja
 Goja is a JS engine, not a full runtime like Node or Deno. Next step is building the stuff it doesn't ship with:
