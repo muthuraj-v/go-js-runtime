@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -48,23 +49,19 @@ Flags:
 
 	// 1. Inline eval mode: go-js-runtime -e "console.log(1 + 2)"
 	if *evalCode != "" {
+		js.SetArgs(append([]string{"go-js-runtime"}, flag.Args()...))
 		res, err := js.Run(*evalCode, "<eval>")
 		printResult(res, true)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			os.Exit(1)
-		}
+		handleExitError(err, true)
 		return
 	}
 
-	// 2. File mode: go-js-runtime script.js
+	// 2. File mode: go-js-runtime script.js [args...]
 	if flag.NArg() > 0 {
+		js.SetArgs(append([]string{"go-js-runtime"}, flag.Args()...))
 		res, err := js.RunFile(flag.Arg(0))
 		printResult(res, false)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			os.Exit(1)
-		}
+		handleExitError(err, true)
 		return
 	}
 
@@ -80,10 +77,7 @@ Flags:
 
 		res, err := js.Run(string(data), "<stdin>")
 		printResult(res, false)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			os.Exit(1)
-		}
+		handleExitError(err, true)
 		return
 	}
 
@@ -122,12 +116,30 @@ func runREPL(js *engine.Engine) {
 		res, err := js.Run(line, "<repl>")
 		printResult(res, true)
 		if err != nil {
+			var exitErr *engine.ExitError
+			if errors.As(err, &exitErr) {
+				os.Exit(exitErr.Code)
+			}
 			fmt.Fprintln(os.Stderr, "Error:", err)
 		}
 	}
 
 	if err := scanner.Err(); err != nil {
 		fmt.Fprintln(os.Stderr, "Input error:", err)
+	}
+}
+
+func handleExitError(err error, exitOnErr bool) {
+	if err == nil {
+		return
+	}
+	var exitErr *engine.ExitError
+	if errors.As(err, &exitErr) {
+		os.Exit(exitErr.Code)
+	}
+	fmt.Fprintln(os.Stderr, "Error:", err)
+	if exitOnErr {
+		os.Exit(1)
 	}
 }
 
