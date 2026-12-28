@@ -1,0 +1,99 @@
+# Roadmap & Goja Notes
+
+This is the scratchpad for where `go-js-runtime` is headed and the real Goja quirks I've hit along the way.
+
+---
+
+## Step-by-Step Roadmap
+
+### Phase 1 - CLI & Clean Engine
+- [x] Wrap Goja inside `engine/` with `Run`, `RunFile`, `Reset`, and timeout support
+- [x] Fix console formatting (single newlines, readable objects/arrays/null/undefined)
+- [x] Build a simple CLI supporting file, `-e`, stdin, and REPL
+- [x] Add basic unit tests and an example script
+- [x] Run `go test ./...` and keep adding small scripts as I experiment
+
+### Phase 2 - Real Runtime Features on Top of Goja
+Goja is a JS engine, not a full runtime. Here's the runtime layer built directly in pure Go:
+- [x] Event loop (task queue + microtask draining)
+- [x] `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask`
+- [x] `Promise` handling + unhandled rejection tracking
+- [x] Top-level `await`
+- [x] `fetch()` backed by Go's `net/http` (`text()`, `json()`, `arrayBuffer()`, `headers.get()`, `AbortSignal`)
+- [x] CommonJS `require()` module loader (`.js`, `.mjs`, `.json`, `index.js`, caching, circular modules, `node:` prefix)
+- [x] Built-in `fs` (sync + `fs.promises`), `path`, and `process` (`argv`, `env`, `cwd`, `chdir`, `platform`, `arch`, `pid`, `exit`)
+- [x] Extended `console.*` (`dir`, `assert`, `time`/`timeEnd`, `count`/`countReset`, `trace`, `table`)
+- [x] Web standard globals (`URL`, `URLSearchParams`, `TextEncoder`/`TextDecoder`, `atob`/`btoa`, `AbortController`, `performance.now`, `crypto.randomUUID`, `crypto.getRandomValues`, `structuredClone`)
+- [x] `Buffer` and `EventEmitter`
+- [x] ES modules (`import`/`export`) and source maps support
+- [x] Better stack traces / error formatting & optional `--profile` flag (via Goja's built-in profiler)
+
+### Phase 3 - Hit Goja's Real Limits
+- [ ] Keep notes on what works smoothly, what's missing, and what gets slow
+- [ ] Test bigger scripts and popular pure-JS snippets
+- [ ] Explore optional TypeScript/JSX transpilation later (keeping pure Goja for now)
+- [ ] Decide which parts are worth keeping on Goja and which ones to write from scratch
+
+### Phase 4 - Build My Own JS Pieces
+- [ ] Experiment with writing my own lexer, parser, AST, and interpreter/VM pieces for fun
+- [ ] Compare how my own code behaves against Goja
+
+---
+
+## Notes & Goja Limits (Running Log)
+
+- Goja gives you ES6+ language execution, not browser or Node APIs. Timers, `fetch`, `fs`, `path`, `process`, `require`, `Buffer`, `EventEmitter`, Web globals, and the event loop all had to be supplied from Go.
+- Goja's `Runtime` and `vm.NewPromise()` resolve/reject functions are **not** goroutine-safe, so timers, async `fs`, and `net/http` run blocking work in background goroutines and post callbacks back to the single event-loop goroutine over a channel.
+- Execution timeouts cover both synchronous loops (`vm.Interrupt(...)`) and async hangs (`context.WithTimeout` cancelling timers and in-flight HTTP requests).
+- Unhandled promise rejections are caught with `vm.SetPromiseRejectionTracker(...)` and returned as an error (exit code `1`).
+- Top-level `await` is detected using `goja.Parse` so normal scripts and REPL declarations stay completely untouched.
+- Goja's `ast` package doesn't have `Import`/`Export` nodes yet, so `.mjs` and ESM-style `.js` files go through a lightweight pure-Go ESM to CommonJS transform in `engine/esm.go` (covers standard `import`/`export` forms; live mutable circular bindings are not supported).
+- `go-sourcemap`'s `sourcemap.Parse` runs `url.Parse` on the filename, which breaks on Windows backslashes (`C:\...`). Passing `filepath.ToSlash(name)` to `RunScript` and `parser.ParseFile` keeps source maps working across all OSes.
+- `StackFrame.Position().Filename` holds the source-mapped filename while `StackFrame.SrcName()` holds the compiled `.js` filename, so error formatting prefers `Position().Filename`.
+- `process.exit(code)` uses `vm.Interrupt(&ExitError{Code: code})` so JS `try/catch` blocks cannot swallow it and callers of `engine` decide how to handle exit codes.
+- Goja's `StartProfile` measures execution time (including blocking Go calls) in standard pprof format. Inspect profiles with `go tool pprof cpu.pprof`.
+
+---
+
+## Project Layout
+
+```text
+go-js-runtime/
+├── main.go                       # CLI entrypoint (file, -e, stdin, REPL, --profile, -v)
+├── engine/
+│   ├── engine.go                 # Goja VM wrapper, Run, RunFile, Reset, timeout
+│   ├── console.go                # console.* implementation & formatting
+│   ├── eventloop.go              # single-goroutine event loop & microtask queue
+│   ├── timers.go                 # setTimeout, setInterval, clear*, queueMicrotask
+│   ├── rejections.go             # unhandled promise rejection tracker
+│   ├── fetch.go                  # fetch() backed by net/http, promises & AbortSignal
+│   ├── webglobals.go             # URL, TextEncoder/Decoder, atob/btoa, AbortController, crypto, structuredClone
+│   ├── buffer.go                 # Buffer global & buffer module
+│   ├── events.go                 # EventEmitter & events module
+│   ├── toplevel_await.go         # top-level await detection via Goja parser
+│   ├── esm.go                    # pure-Go ESM import/export -> CommonJS transform
+│   ├── sourcemaps.go             # file-based & inline base64 source map loader
+│   ├── errors.go                 # error formatting with source code frames
+│   ├── builtins.go               # path, fs (sync + promises), and process
+│   ├── require.go                # CommonJS require() module loader
+│   ├── engine_test.go            # core engine & console tests
+│   ├── console_test.go           # console extras tests
+│   ├── async_test.go             # event loop, timer, rejection & fetch tests
+│   ├── runtime_test.go           # top-level await, builtins & require tests
+│   ├── web_and_esm_test.go       # Web globals, Buffer, EventEmitter, ESM, source maps & errors tests
+│   └── examples_test.go          # runs every script in examples/
+├── examples/
+│   ├── hello.js                  # quick sample script
+│   ├── es6_features.js           # classes, Map/Set, Symbol, optional chaining
+│   ├── closures_and_arrays.js    # closures, map/filter/reduce, recursion, JSON
+│   ├── errors_and_stacks.js      # try/catch/finally, custom Error, stack traces
+│   ├── timers_and_microtasks.js  # event loop ordering & interval demo
+│   ├── modules_and_fs.js         # require(), path, process, fs, console extras
+│   ├── web_globals.js            # Web globals, Buffer & EventEmitter demo
+│   └── limits_probe.js           # checks which APIs exist vs missing
+├── docs/
+│   └── roadmap.md                # roadmap, notes & Goja quirks
+├── go.mod
+├── LICENSE
+└── README.md
+```
