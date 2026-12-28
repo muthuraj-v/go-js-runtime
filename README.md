@@ -1,0 +1,127 @@
+# go-js-runtime
+
+I'm building a JavaScript runtime in **pure Go** — no browser, no Chromium, no V8/CGo. Just Go, curiosity, and a fun side project.
+
+Right now it sits on top of [Goja](https://github.com/dop251/goja) on purpose. First I want to run everything Goja can already do, hit its real limits myself, and then build the missing runtime features one by one (timers, event loop, `fetch`, `fs`, `require`, etc.). Later on, the plan is to plug the same `engine/` package into a **RunJS-style desktop editor using Wails v3**.
+
+That's also why the `engine/` package stays completely separate from the CLI in `main.go` — no `os.Stdout`, no UI code inside the engine.
+
+---
+
+## What Works Right Now
+
+- Pure Go CLI (just the standard library + Goja)
+- Run a `.js` file
+- Run inline code with `-e`
+- Pipe code in from stdin
+- Interactive REPL (keeps variables alive until you type `.reset` or `.exit`)
+- `console.log`, `console.info`, `console.warn`, `console.error`, `console.clear`
+- Optional execution timeout (`-t 5s`) so an accidental `while (true) {}` won't hang your terminal
+- Unit tests for the engine
+
+---
+
+## Quick Start
+
+Make sure you have Go installed, then run or build from the repo root:
+
+```bash
+go build -o go-js-runtime .
+```
+
+Try all four modes:
+
+```bash
+# 1. Run a file
+./go-js-runtime examples/hello.js
+
+# 2. Run inline JavaScript
+./go-js-runtime -e "const x = 21; console.log('hi', { x }); x * 2"
+
+# 3. Pipe from stdin
+echo "console.log(10 + 20)" | ./go-js-runtime
+
+# 4. Start the REPL
+./go-js-runtime
+```
+
+On Windows PowerShell:
+
+```powershell
+go build -o go-js-runtime.exe .
+.\go-js-runtime.exe examples\hello.js
+.\go-js-runtime.exe -e "const x = 21; console.log('hi', { x }); x * 2"
+"console.log(10 + 20)" | .\go-js-runtime.exe
+.\go-js-runtime.exe -t 200ms -e "while (true) {}"
+.\go-js-runtime.exe
+```
+
+Inside the REPL:
+
+- `.help` — list commands
+- `.reset` — wipe the VM and start fresh
+- `.exit` — quit
+
+---
+
+## Project Structure
+
+```text
+go-js-runtime/
+├── main.go              # CLI entrypoint (file, -e, stdin, REPL)
+├── engine/
+│   ├── engine.go        # Goja VM wrapper, Run, RunFile, Reset, timeout
+│   ├── console.go       # console.* implementation & value formatting
+│   └── engine_test.go   # unit tests
+├── examples/
+│   └── hello.js         # sample script to play with
+├── go.mod
+└── README.md
+```
+
+---
+
+## Step-by-Step Roadmap
+
+### Phase 1 — CLI & Clean Engine (Now)
+- [x] Wrap Goja inside `engine/` with `Run`, `RunFile`, `Reset`, and timeout support
+- [x] Fix console formatting (single newlines, readable objects/arrays/null/undefined)
+- [x] Build a simple CLI supporting file, `-e`, stdin, and REPL
+- [x] Add basic unit tests and an example script
+- [ ] Run `go test ./...` and keep adding small scripts as I experiment
+
+### Phase 2 — Real Runtime Features on Top of Goja
+Goja is a JS engine, not a full runtime like Node or Deno. Next step is building the stuff it doesn't ship with:
+- [ ] Event loop (task queue + microtask draining)
+- [ ] `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask`
+- [ ] Check how `Promise` and `async`/`await` behave with our event loop
+- [ ] `fetch()` backed by Go's `net/http`
+- [ ] Module loading (`require()` first, then look at ES modules)
+- [ ] Basic `fs` (read/write files) and `process` (`argv`, `env`, `cwd`, `exit`)
+- [ ] Better stack traces / error formatting
+
+### Phase 3 — Hit Goja's Real Limits
+- [ ] Keep notes on what works smoothly, what's missing, and what gets slow
+- [ ] Test bigger scripts and popular pure-JS snippets
+- [ ] Decide which parts are worth keeping on Goja and which ones I want to write myself
+
+### Phase 4 — RunJS-Style Desktop Editor (Wails v3)
+- [ ] Wrap `engine/` inside a Wails v3 desktop app
+- [ ] Editor on the left, live output on the right
+- [ ] Auto-run as you type (with timeout so loops don't freeze the UI)
+- [ ] Show console logs and expression results side by side
+- [ ] Tabs / saved scratchpads
+
+### Phase 5 — Build My Own JS Pieces
+- [ ] Experiment with writing my own lexer, parser, AST, and interpreter/VM pieces for fun
+- [ ] Compare how my own code behaves against Goja
+
+---
+
+## Notes & Goja Limits (Running Log)
+
+As I bump into real limitations or weird quirks, I'll jot them down here:
+
+- Goja gives you ES6+ language execution, not browser or Node APIs — no `setTimeout`, `fetch`, `fs`, or event loop out of the box.
+- Execution is single-threaded inside one VM instance; timeouts work via `vm.Interrupt(...)`.
+- *(More notes to add as Phase 2 starts.)*
