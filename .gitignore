@@ -1,0 +1,25 @@
+# Compiled binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+go-js
+go-js-runtime
+dist/
+
+# Test and coverage output
+*.test
+*.out
+
+# Environment / local files
+.env
+.env.local
+
+# Editor and OS junk
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
