@@ -1,0 +1,133 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  APP_NAME: go-js-runtime
+
+jobs:
+  release:
+    name: Build & Publish Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run tests
+        run: go test -v ./...
+
+      - name: Build archives for all OS/Arch targets
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          rm -rf dist build
+          mkdir -p dist build
+
+          targets=(
+            "linux amd64"
+            "linux arm64"
+            "darwin amd64"
+            "darwin arm64"
+            "windows amd64"
+            "windows arm64"
+          )
+
+          for target in "${targets[@]}"; do
+            read -r goos goarch <<< "$target"
+            ext=""
+            if [ "$goos" = "windows" ]; then
+              ext=".exe"
+            fi
+
+            stage="build/${APP_NAME}_${TAG}_${goos}_${goarch}"
+            mkdir -p "${stage}/examples"
+
+            echo "Building ${goos}/${goarch}..."
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build \
+              -trimpath \
+              -ldflags="-s -w -X main.version=${TAG}" \
+              -o "${stage}/${APP_NAME}${ext}" \
+              .
+
+            cp README.md LICENSE "${stage}/"
+            cp examples/hello.js "${stage}/examples/"
+
+            if [ "$goos" = "windows" ]; then
+              (cd build && zip -rq "../dist/${APP_NAME}_${TAG}_${goos}_${goarch}.zip" "${APP_NAME}_${TAG}_${goos}_${goarch}")
+            else
+              tar -czf "dist/${APP_NAME}_${TAG}_${goos}_${goarch}.tar.gz" -C build "${APP_NAME}_${TAG}_${goos}_${goarch}"
+            fi
+          done
+
+          (cd dist && sha256sum * > checksums.txt)
+          ls -lh dist/
+
+      - name: Generate release notes
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          prev_tag="$(git tag --sort=-v:refname | grep -v "^${TAG}$" | head -n 1 || true)"
+
+          {
+            echo "## ${APP_NAME} ${TAG}"
+            echo ""
+            echo "Pure Go JavaScript runtime (powered by Goja) — prebuilt binaries for Linux, macOS, and Windows."
+            echo ""
+            echo "### Changes"
+            echo ""
+            if [ -n "$prev_tag" ]; then
+              git log "${prev_tag}..${TAG}" --no-merges --format="- %s (%h)"
+            else
+              git log "${TAG}" --no-merges --format="- %s (%h)"
+            fi
+            echo ""
+            echo "### Downloads"
+            echo ""
+            echo "| OS | Arch | Archive |"
+            echo "| --- | --- | --- |"
+            echo "| Linux | amd64 | \`${APP_NAME}_${TAG}_linux_amd64.tar.gz\` |"
+            echo "| Linux | arm64 | \`${APP_NAME}_${TAG}_linux_arm64.tar.gz\` |"
+            echo "| macOS | amd64 (Intel) | \`${APP_NAME}_${TAG}_darwin_amd64.tar.gz\` |"
+            echo "| macOS | arm64 (Apple Silicon) | \`${APP_NAME}_${TAG}_darwin_arm64.tar.gz\` |"
+            echo "| Windows | amd64 | \`${APP_NAME}_${TAG}_windows_amd64.zip\` |"
+            echo "| Windows | arm64 | \`${APP_NAME}_${TAG}_windows_arm64.zip\` |"
+            echo ""
+            echo "Verify downloads using \`checksums.txt\` (SHA-256)."
+            if [ -n "$prev_tag" ]; then
+              echo ""
+              echo "**Full Changelog**: https://github.com/${REPO}/compare/${prev_tag}...${TAG}"
+            fi
+          } > release_notes.md
+
+          cat release_notes.md
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          extra_flags=()
+          if [[ "$TAG" == *-* ]]; then
+            extra_flags+=(--prerelease)
+          fi
+          gh release create "$TAG" dist/* \
+            --title "$TAG" \
+            --notes-file release_notes.md \
+            "${extra_flags[@]}"
