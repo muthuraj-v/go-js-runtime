@@ -11,15 +11,21 @@ It starts on top of [Goja](https://github.com/dop251/goja) on purpose: first pus
 ## What Works Right Now
 
 - Pure Go CLI (standard library + Goja only)
-- Run a `.js` file (with script arguments in `process.argv`), inline code with `-e`, piped stdin, or interactive REPL
+- Run a `.js`/`.mjs` file (with script arguments in `process.argv`), inline code with `-e`, piped stdin, or interactive REPL
 - Single-goroutine event loop with `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, and `queueMicrotask`
 - Unhandled promise rejection tracking (exits with code `1` when a rejection isn't caught)
 - Top-level `await` (via Goja's parser; normal scripts and REPL state stay untouched)
-- `fetch(url, options?)` backed by Go's `net/http` (`ok`, `status`, `statusText`, `url`, `headers.get()`, `text()`, `json()`, `arrayBuffer()`)
-- CommonJS `require()` (built-ins, `node:` prefix, relative `.js`/`.json`/`index.js`, caching, circular modules)
+- `fetch(url, options?)` backed by Go's `net/http` (`ok`, `status`, `statusText`, `url`, `headers.get()`, `text()`, `json()`, `arrayBuffer()`, `signal`)
+- Web standard globals: `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `AbortController`, `AbortSignal`, `performance.now()`, `crypto.randomUUID()`, `crypto.getRandomValues()`, `structuredClone`
+- `Buffer` (global + `require("buffer")`) and `EventEmitter` (`require("events")`)
+- CommonJS `require()` (built-ins, `node:` prefix, relative `.js`/`.mjs`/`.json`/`index.js`, caching, circular modules)
+- Pure-Go ES module subset (`import`/`export` in `.mjs` and ESM-style `.js` files)
+- Source maps (relative `.map` files and inline base64 data URLs)
 - Built-in `fs` (sync + `fs.promises`), `path`, and `process` (`argv`, `env`, `cwd`, `chdir`, `platform`, `arch`, `pid`, `exit`)
 - `console.log`, `info`, `warn`, `error`, `clear`, `dir`, `assert`, `time`/`timeEnd`, `count`/`countReset`, `trace`, `table`
+- Readable error output with source code frames and column caret (`^`)
 - Optional execution timeout (`-t 5s`) for both sync loops and hung async operations
+- Optional execution profiler (`--profile cpu.pprof`) using Goja's built-in pprof profiler
 - Version flag (`-v`) and unit tests (including auto-running every script in `examples/`)
 
 ---
@@ -32,7 +38,7 @@ Grab a prebuilt binary for **Linux, macOS, or Windows** from the [Releases](http
 go build -o go-js-runtime .
 ```
 
-Try all four modes:
+Try it out:
 
 ```bash
 # 1. Run a file
@@ -44,7 +50,11 @@ Try all four modes:
 # 3. Pipe from stdin
 echo "console.log(10 + 20)" | ./go-js-runtime
 
-# 4. Start the REPL
+# 4. Profile a script and inspect with Go's pprof tool
+./go-js-runtime --profile cpu.pprof -e "let s = 0; for (let i = 0; i < 1e6; i++) s += i; console.log(s);"
+go tool pprof cpu.pprof
+
+# 5. Start the REPL
 ./go-js-runtime
 ```
 
@@ -55,6 +65,7 @@ go build -o go-js-runtime.exe .
 .\go-js-runtime.exe examples\hello.js
 .\go-js-runtime.exe examples\timers_and_microtasks.js
 .\go-js-runtime.exe examples\modules_and_fs.js
+.\go-js-runtime.exe examples\web_globals.js
 .\go-js-runtime.exe -e "const x = 21; console.log('hi', { x }); x * 2"
 "console.log(10 + 20)" | .\go-js-runtime.exe
 .\go-js-runtime.exe -t 200ms -e "while (true) {}"
@@ -73,21 +84,28 @@ Inside the REPL:
 
 ```text
 go-js-runtime/
-├── main.go                       # CLI entrypoint (file, -e, stdin, REPL, -v)
+├── main.go                       # CLI entrypoint (file, -e, stdin, REPL, --profile, -v)
 ├── engine/
 │   ├── engine.go                 # Goja VM wrapper, Run, RunFile, Reset, timeout
 │   ├── console.go                # console.* implementation & formatting
 │   ├── eventloop.go              # single-goroutine event loop & microtask queue
 │   ├── timers.go                 # setTimeout, setInterval, clear*, queueMicrotask
 │   ├── rejections.go             # unhandled promise rejection tracker
-│   ├── fetch.go                  # fetch() backed by net/http & vm.NewPromise()
+│   ├── fetch.go                  # fetch() backed by net/http, promises & AbortSignal
+│   ├── webglobals.go             # URL, TextEncoder/Decoder, atob/btoa, AbortController, crypto, structuredClone
+│   ├── buffer.go                 # Buffer global & buffer module
+│   ├── events.go                 # EventEmitter & events module
 │   ├── toplevel_await.go         # top-level await detection via Goja parser
+│   ├── esm.go                    # pure-Go ESM import/export -> CommonJS transform
+│   ├── sourcemaps.go             # file-based & inline base64 source map loader
+│   ├── errors.go                 # error formatting with source code frames
 │   ├── builtins.go               # path, fs (sync + promises), and process
 │   ├── require.go                # CommonJS require() module loader
 │   ├── engine_test.go            # core engine & console tests
 │   ├── console_test.go           # console extras tests
 │   ├── async_test.go             # event loop, timer, rejection & fetch tests
 │   ├── runtime_test.go           # top-level await, builtins & require tests
+│   ├── web_and_esm_test.go       # Web globals, Buffer, EventEmitter, ESM, source maps & errors tests
 │   └── examples_test.go          # runs every script in examples/
 ├── examples/
 │   ├── hello.js                  # quick sample script
@@ -96,6 +114,7 @@ go-js-runtime/
 │   ├── errors_and_stacks.js      # try/catch/finally, custom Error, stack traces
 │   ├── timers_and_microtasks.js  # event loop ordering & interval demo
 │   ├── modules_and_fs.js         # require(), path, process, fs, console extras
+│   ├── web_globals.js            # Web globals, Buffer & EventEmitter demo
 │   └── limits_probe.js           # checks which APIs exist vs missing
 ├── go.mod
 ├── LICENSE
@@ -119,14 +138,14 @@ Goja is a JS engine, not a full runtime. Here's the runtime layer built directly
 - [x] `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask`
 - [x] `Promise` handling + unhandled rejection tracking
 - [x] Top-level `await`
-- [x] `fetch()` backed by Go's `net/http` (with `text()`, `json()`, `arrayBuffer()`, and case-insensitive `headers.get()`)
-- [x] CommonJS `require()` module loader (`.js`, `.json`, `index.js`, caching, circular modules, `node:` prefix)
+- [x] `fetch()` backed by Go's `net/http` (with `text()`, `json()`, `arrayBuffer()`, `headers.get()`, and `AbortSignal`)
+- [x] CommonJS `require()` module loader (`.js`, `.mjs`, `.json`, `index.js`, caching, circular modules, `node:` prefix)
 - [x] Built-in `fs` (sync + `fs.promises`), `path`, and `process` (`argv`, `env`, `cwd`, `chdir`, `platform`, `arch`, `pid`, `exit`)
 - [x] Extended `console.*` (`dir`, `assert`, `time`/`timeEnd`, `count`/`countReset`, `trace`, `table`)
-- [ ] Web standard globals (`URL`, `URLSearchParams`, `TextEncoder`/`TextDecoder`, `atob`/`btoa`, `AbortController`, `performance.now`, `crypto.randomUUID`, `structuredClone`)
-- [ ] `Buffer` and `EventEmitter`
-- [ ] ES modules (`import`/`export`) and source maps support
-- [ ] Better stack traces / error formatting & optional `--profile` flag (via Goja's built-in profiler)
+- [x] Web standard globals (`URL`, `URLSearchParams`, `TextEncoder`/`TextDecoder`, `atob`/`btoa`, `AbortController`, `performance.now`, `crypto.randomUUID`, `crypto.getRandomValues`, `structuredClone`)
+- [x] `Buffer` and `EventEmitter`
+- [x] ES modules (`import`/`export`) and source maps support
+- [x] Better stack traces / error formatting & optional `--profile` flag (via Goja's built-in profiler)
 
 ### Phase 3 — Hit Goja's Real Limits
 - [ ] Keep notes on what works smoothly, what's missing, and what gets slow
@@ -142,12 +161,14 @@ Goja is a JS engine, not a full runtime. Here's the runtime layer built directly
 
 ## Notes & Goja Limits (Running Log)
 
-- Goja gives you ES6+ language execution, not browser or Node APIs — timers, `fetch`, `fs`, `path`, `process`, `require`, and the event loop all have to be supplied by Go.
+- Goja gives you ES6+ language execution, not browser or Node APIs — timers, `fetch`, `fs`, `path`, `process`, `require`, `Buffer`, `EventEmitter`, Web globals, and the event loop all have to be supplied by Go.
 - Goja's `Runtime` and `vm.NewPromise()` resolve/reject functions are **not** goroutine-safe, so timers, async `fs`, and `net/http` do blocking work in background goroutines and post callbacks back to the single event-loop goroutine over a channel.
 - Execution timeouts cover both synchronous loops (`vm.Interrupt(...)`) and async hangs (`context.WithTimeout` cancelling timers and in-flight HTTP requests).
 - Unhandled promise rejections are caught with `vm.SetPromiseRejectionTracker(...)` and returned as an error (exit code `1`).
 - Top-level `await` is detected using `goja.Parse` so normal scripts and REPL declarations stay completely untouched.
+- Goja's `ast` package does not have `Import`/`Export` nodes yet, so `.mjs` and ESM-style `.js` files go through a lightweight pure-Go ESM→CommonJS transform in `engine/esm.go` (handles standard `import`/`export` forms; live mutable circular bindings are not supported).
 - `process.exit(code)` uses `vm.Interrupt(&ExitError{Code: code})` so JS `try/catch` blocks cannot swallow it and callers of `engine` decide how to handle exit codes.
+- Goja's `StartProfile` measures execution time (including blocking Go calls) in standard pprof format — inspect profiles with `go tool pprof`.
 
 ---
 
@@ -156,8 +177,8 @@ Goja is a JS engine, not a full runtime. Here's the runtime layer built directly
 Pushing a SemVer tag starting with `v` triggers GitHub Actions to run tests, build binaries for Linux/macOS/Windows (`amd64` and `arm64`), generate `checksums.txt`, and publish a GitHub Release with release notes:
 
 ```bash
-git tag -a v1.1.0 -m "Release v1.1.0"
-git push origin v1.1.0
+git tag -a v1.2.0 -m "Release v1.2.0"
+git push origin v1.2.0
 ```
 
 ---
