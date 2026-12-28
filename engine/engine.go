@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -82,6 +83,15 @@ func (e *Engine) Run(code, name string) (Result, error) {
 	}
 
 	return res, nil
+}
+
+// RunFile reads a JavaScript file from disk and executes it.
+func (e *Engine) RunFile(path string) (Result, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Result{}, err
+	}
+	return e.Run(string(data), path)
 }
 
 func (e *Engine) writeOutput(text string) {
