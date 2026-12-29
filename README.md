@@ -40,6 +40,13 @@ If you want to profile a slow script (uses Goja's built-in profiler):
 go tool pprof cpu.pprof
 ```
 
+There's also a tiny from-scratch JS interpreter (`minijs/`) you can play with and compare side by side against Goja:
+
+```bash
+./go-js-runtime --engine mini examples/minijs_demo.js
+./go-js-runtime --compare examples/minijs_demo.js
+```
+
 In the REPL, `.help` lists commands, `.reset` gives you a fresh VM, and `.exit` quits.
 
 ## What's in here
@@ -58,7 +65,9 @@ Run `go test ./...` to run the test suite (it also runs all the scripts in `exam
 
 ## More docs
 
-If you're curious about the roadmap, project layout, and the weird Goja quirks I bumped into along the way, check out [docs/roadmap.md](docs/roadmap.md).
+- [docs/roadmap.md](docs/roadmap.md) — roadmap, project layout, and Goja quirks I bumped into
+- [docs/goja-limits.md](docs/goja-limits.md) — real Goja limits, stress tests, and Goja vs Node benchmarks
+- [docs/minijs-vs-goja.md](docs/minijs-vs-goja.md) — how the scratch-built `minijs/` interpreter compares against Goja
 
 ## License
 
