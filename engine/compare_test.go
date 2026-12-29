@@ -3,7 +3,7 @@ package engine
 import (
 	"testing"
 
-	"go-js-runtime/minijs"
+	"github.com/muthuraj-v/go-js-runtime/minijs"
 )
 
 func TestCompareGojaAndMiniJSParity(t *testing.T) {

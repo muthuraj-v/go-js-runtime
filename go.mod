@@ -1,4 +1,4 @@
-module go-js-runtime
+module github.com/muthuraj-v/go-js-runtime
 
 go 1.26.5
 
