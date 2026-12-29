@@ -35,8 +35,8 @@ Goja is a JS engine, not a full runtime. Here's the runtime layer built directly
 - [x] Decide which parts are worth keeping on Goja and which ones to write from scratch
 
 ### Phase 4 - Build My Own JS Pieces
-- [ ] Experiment with writing my own lexer, parser, AST, and interpreter/VM pieces for fun
-- [ ] Compare how my own code behaves against Goja
+- [x] Experiment with writing my own lexer, parser, AST, and interpreter/VM pieces for fun (`minijs/`)
+- [x] Compare how my own code behaves against Goja (`--engine mini`, `--compare`, `engine/compare_test.go`, [docs/minijs-vs-goja.md](minijs-vs-goja.md))
 
 ---
 
@@ -82,7 +82,16 @@ go-js-runtime/
 │   ├── runtime_test.go           # top-level await, builtins & require tests
 │   ├── web_and_esm_test.go       # Web globals, Buffer, EventEmitter, ESM, source maps & errors tests
 │   ├── limits_test.go            # Goja caveats, stack limit & benchmarks
+│   ├── compare_test.go           # Goja vs minijs parity tests & benchmarks
 │   └── examples_test.go          # runs every script in examples/
+├── minijs/
+│   ├── token.go                  # token types & keywords
+│   ├── lexer.go                  # hand-written scanner (strings, comments, line/col)
+│   ├── ast.go                    # AST node structs
+│   ├── parser.go                 # Pratt operator-precedence parser
+│   ├── value.go                  # runtime values, equality & formatting
+│   ├── eval.go                   # lexical env & tree-walking interpreter
+│   └── minijs_test.go            # standalone minijs unit tests
 ├── examples/
 │   ├── hello.js                  # quick sample script
 │   ├── es6_features.js           # classes, Map/Set, Symbol, optional chaining
@@ -92,10 +101,12 @@ go-js-runtime/
 │   ├── modules_and_fs.js         # require(), path, process, fs, console extras
 │   ├── web_globals.js            # Web globals, Buffer & EventEmitter demo
 │   ├── stress_and_snippets.js    # LRU, CSV parser, diff, memo fib, matmul, async pool
+│   ├── minijs_demo.js            # shared demo producing identical output on goja & mini
 │   └── limits_probe.js           # checks which APIs exist vs missing
 ├── docs/
 │   ├── roadmap.md                # roadmap, notes & Goja quirks
-│   └── goja-limits.md            # measured Goja limits, benchmarks & keep-vs-rewrite matrix
+│   ├── goja-limits.md            # measured Goja limits, benchmarks & keep-vs-rewrite matrix
+│   └── minijs-vs-goja.md         # minijs architecture, divergences & benchmark comparison
 ├── go.mod
 ├── LICENSE
 └── README.md
