@@ -4,14 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"math/rand"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/dop251/goja"
+	"github.com/dop251/goja/parser"
 )
 
 var errTimeout = errors.New("execution timed out")
@@ -27,6 +31,7 @@ type Result struct {
 type Engine struct {
 	vm           *goja.Runtime
 	output       strings.Builder
+	outputWriter io.Writer
 	timeout      time.Duration
 	httpClient   *http.Client
 	loop         *eventLoop
@@ -34,17 +39,57 @@ type Engine struct {
 	builtins     map[string]*goja.Object
 	modules      map[string]*goja.Object
 	abortSignals map[*goja.Object]*abortState
+	loadedFiles  map[string]struct{}
+	perms        Permissions
+	seedSet      bool
+	seed         int64
+	nowSet       bool
+	fixedNow     time.Time
 	args         []string
 }
 
-// New creates a ready-to-use JavaScript runtime with console, timers, fetch,
-// Web globals, Buffer, EventEmitter, process, fs, path, require, ESM, and source maps.
+// New creates a ready-to-use JavaScript runtime with all default capabilities enabled.
 func New() *Engine {
 	e := &Engine{
 		httpClient: &http.Client{Timeout: 30 * time.Second},
+		perms:      AllPermissions(),
 	}
 	e.Reset()
 	return e
+}
+
+// SetPermissions configures which host capabilities (net, read, write, env) scripts may use.
+func (e *Engine) SetPermissions(p Permissions) {
+	e.perms = p
+	if e.vm != nil {
+		setupProcess(e)
+	}
+}
+
+// SetOutput configures an io.Writer that receives console output live as scripts run.
+// Result.Output is still populated. Pass nil to disable live streaming.
+func (e *Engine) SetOutput(w io.Writer) {
+	e.outputWriter = w
+}
+
+// SetSeed configures a deterministic Math.random() source on the runtime.
+func (e *Engine) SetSeed(seed int64) {
+	e.seedSet = true
+	e.seed = seed
+	if e.vm != nil {
+		rng := rand.New(rand.NewSource(seed))
+		e.vm.SetRandSource(rng.Float64)
+	}
+}
+
+// SetNow freezes Date.now() and new Date() to a fixed timestamp.
+func (e *Engine) SetNow(t time.Time) {
+	e.nowSet = true
+	e.fixedNow = t
+	if e.vm != nil {
+		fixed := t
+		e.vm.SetTimeSource(func() time.Time { return fixed })
+	}
 }
 
 // SetArgs configures process.argv for scripts executed by this runtime.
@@ -53,6 +98,23 @@ func (e *Engine) SetArgs(args []string) {
 	if proc, ok := e.builtins["process"]; ok {
 		_ = proc.Set("argv", e.args)
 	}
+}
+
+// LoadedFiles returns the sorted absolute paths of the entry script and any require()d files.
+func (e *Engine) LoadedFiles() []string {
+	files := make([]string, 0, len(e.loadedFiles))
+	for f := range e.loadedFiles {
+		files = append(files, f)
+	}
+	sort.Strings(files)
+	return files
+}
+
+func (e *Engine) recordLoadedFile(path string) {
+	if e.loadedFiles == nil {
+		e.loadedFiles = make(map[string]struct{})
+	}
+	e.loadedFiles[path] = struct{}{}
 }
 
 // Reset replaces the underlying VM with a fresh state and clears buffered output.
@@ -71,6 +133,16 @@ func (e *Engine) Reset() {
 	e.builtins = make(map[string]*goja.Object)
 	e.modules = make(map[string]*goja.Object)
 	e.abortSignals = make(map[*goja.Object]*abortState)
+	e.loadedFiles = make(map[string]struct{})
+
+	if e.seedSet {
+		rng := rand.New(rand.NewSource(e.seed))
+		e.vm.SetRandSource(rng.Float64)
+	}
+	if e.nowSet {
+		fixed := e.fixedNow
+		e.vm.SetTimeSource(func() time.Time { return fixed })
+	}
 
 	setupSourceMaps(e)
 	setupConsole(e)
@@ -81,6 +153,7 @@ func (e *Engine) Reset() {
 	setupFetch(e)
 	setupBuiltins(e)
 	setupEvents(e)
+	setupAssert(e)
 
 	if wd, err := os.Getwd(); err == nil {
 		e.setRootRequire(wd)
@@ -92,6 +165,25 @@ func (e *Engine) Reset() {
 // SetTimeout sets the maximum duration a single Run call may execute (0 disables it).
 func (e *Engine) SetTimeout(d time.Duration) {
 	e.timeout = d
+}
+
+// CheckSyntax parses JavaScript (including ESM subset and top-level await)
+// without executing any code.
+func CheckSyntax(code, name string) error {
+	if name == "" {
+		name = "<eval>"
+	}
+	source := code
+	isESM := false
+	if transformed, ok := transformESMIfNeeded(name, code); ok {
+		isESM = true
+		source = "(function() {\nconst module = { exports: {} };\nconst exports = module.exports;\n" + transformed + "\nreturn module.exports;\n})()"
+	}
+	if !isESM {
+		source, _ = prepareTopLevelAwait(name, source)
+	}
+	_, err := parser.ParseFile(nil, filepath.ToSlash(name), source, 0, parser.WithSourceMapLoader(loadSourceMap))
+	return err
 }
 
 // Run executes JavaScript source under the given script name (used in error stack traces)
@@ -115,6 +207,7 @@ func (e *Engine) RunFile(path string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	e.recordLoadedFile(absPath)
 	return e.runWithBaseDir(string(data), path, filepath.Dir(absPath), absPath)
 }
 
@@ -223,4 +316,7 @@ func (e *Engine) runWithBaseDir(code, name, baseDir, filename string) (Result, e
 func (e *Engine) writeOutput(text string) {
 	e.output.WriteString(text)
 	e.output.WriteByte('\n')
+	if e.outputWriter != nil {
+		_, _ = io.WriteString(e.outputWriter, text+"\n")
+	}
 }
