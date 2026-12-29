@@ -28,10 +28,16 @@ func (e *Engine) makeRequire(baseDir string) func(goja.FunctionCall) goja.Value 
 			return mod
 		}
 
+		if !e.perms.AllowRead {
+			panic(newPermissionError(e.vm, "read", spec))
+		}
+
 		resolved, err := resolveModulePath(baseDir, spec)
 		if err != nil {
 			panic(e.vm.NewGoError(err))
 		}
+
+		e.recordLoadedFile(resolved)
 
 		if cached, ok := e.modules[resolved]; ok {
 			return cached.Get("exports")

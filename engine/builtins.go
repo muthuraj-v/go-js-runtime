@@ -92,7 +92,11 @@ func (e *Engine) buildFSModule() *goja.Object {
 	mod := vm.NewObject()
 
 	_ = mod.Set("readFileSync", func(call goja.FunctionCall) goja.Value {
-		data, err := os.ReadFile(call.Argument(0).String())
+		p := call.Argument(0).String()
+		if !e.perms.AllowRead {
+			panic(newPermissionError(vm, "read", p))
+		}
+		data, err := os.ReadFile(p)
 		if err != nil {
 			panic(vm.NewGoError(err))
 		}
@@ -100,6 +104,9 @@ func (e *Engine) buildFSModule() *goja.Object {
 	})
 	_ = mod.Set("writeFileSync", func(call goja.FunctionCall) goja.Value {
 		p := call.Argument(0).String()
+		if !e.perms.AllowWrite {
+			panic(newPermissionError(vm, "write", p))
+		}
 		data := []byte(call.Argument(1).String())
 		if err := os.WriteFile(p, data, 0o644); err != nil {
 			panic(vm.NewGoError(err))
@@ -108,6 +115,9 @@ func (e *Engine) buildFSModule() *goja.Object {
 	})
 	_ = mod.Set("appendFileSync", func(call goja.FunctionCall) goja.Value {
 		p := call.Argument(0).String()
+		if !e.perms.AllowWrite {
+			panic(newPermissionError(vm, "write", p))
+		}
 		f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 		if err != nil {
 			panic(vm.NewGoError(err))
@@ -123,17 +133,28 @@ func (e *Engine) buildFSModule() *goja.Object {
 		return goja.Undefined()
 	})
 	_ = mod.Set("existsSync", func(call goja.FunctionCall) goja.Value {
-		_, err := os.Stat(call.Argument(0).String())
+		p := call.Argument(0).String()
+		if !e.perms.AllowRead {
+			panic(newPermissionError(vm, "read", p))
+		}
+		_, err := os.Stat(p)
 		return vm.ToValue(err == nil)
 	})
 	_ = mod.Set("unlinkSync", func(call goja.FunctionCall) goja.Value {
-		if err := os.Remove(call.Argument(0).String()); err != nil {
+		p := call.Argument(0).String()
+		if !e.perms.AllowWrite {
+			panic(newPermissionError(vm, "write", p))
+		}
+		if err := os.Remove(p); err != nil {
 			panic(vm.NewGoError(err))
 		}
 		return goja.Undefined()
 	})
 	_ = mod.Set("mkdirSync", func(call goja.FunctionCall) goja.Value {
 		p := call.Argument(0).String()
+		if !e.perms.AllowWrite {
+			panic(newPermissionError(vm, "write", p))
+		}
 		recursive := false
 		if opts, ok := call.Argument(1).(*goja.Object); ok {
 			if r := opts.Get("recursive"); r != nil && !goja.IsUndefined(r) {
@@ -152,7 +173,11 @@ func (e *Engine) buildFSModule() *goja.Object {
 		return goja.Undefined()
 	})
 	_ = mod.Set("readdirSync", func(call goja.FunctionCall) goja.Value {
-		entries, err := os.ReadDir(call.Argument(0).String())
+		p := call.Argument(0).String()
+		if !e.perms.AllowRead {
+			panic(newPermissionError(vm, "read", p))
+		}
+		entries, err := os.ReadDir(p)
 		if err != nil {
 			panic(vm.NewGoError(err))
 		}
@@ -163,7 +188,11 @@ func (e *Engine) buildFSModule() *goja.Object {
 		return vm.ToValue(names)
 	})
 	_ = mod.Set("statSync", func(call goja.FunctionCall) goja.Value {
-		info, err := os.Stat(call.Argument(0).String())
+		p := call.Argument(0).String()
+		if !e.perms.AllowRead {
+			panic(newPermissionError(vm, "read", p))
+		}
+		info, err := os.Stat(p)
 		if err != nil {
 			panic(vm.NewGoError(err))
 		}
@@ -180,8 +209,14 @@ func (e *Engine) buildFSModule() *goja.Object {
 
 	promises := vm.NewObject()
 	_ = promises.Set("readFile", func(call goja.FunctionCall) goja.Value {
-		return e.runAsyncFS(call.Argument(0).String(), func(p string) (interface{}, error) {
-			data, err := os.ReadFile(p)
+		p := call.Argument(0).String()
+		if !e.perms.AllowRead {
+			pr, _, reject := vm.NewPromise()
+			_ = reject(newPermissionError(vm, "read", p))
+			return vm.ToValue(pr)
+		}
+		return e.runAsyncFS(p, func(path string) (interface{}, error) {
+			data, err := os.ReadFile(path)
 			if err != nil {
 				return nil, err
 			}
@@ -189,9 +224,15 @@ func (e *Engine) buildFSModule() *goja.Object {
 		})
 	})
 	_ = promises.Set("writeFile", func(call goja.FunctionCall) goja.Value {
+		p := call.Argument(0).String()
+		if !e.perms.AllowWrite {
+			pr, _, reject := vm.NewPromise()
+			_ = reject(newPermissionError(vm, "write", p))
+			return vm.ToValue(pr)
+		}
 		content := call.Argument(1).String()
-		return e.runAsyncFS(call.Argument(0).String(), func(p string) (interface{}, error) {
-			return nil, os.WriteFile(p, []byte(content), 0o644)
+		return e.runAsyncFS(p, func(path string) (interface{}, error) {
+			return nil, os.WriteFile(path, []byte(content), 0o644)
 		})
 	})
 	_ = mod.Set("promises", promises)
@@ -229,9 +270,11 @@ func (e *Engine) buildProcessModule() *goja.Object {
 	mod := vm.NewObject()
 
 	env := vm.NewObject()
-	for _, entry := range os.Environ() {
-		if k, v, ok := strings.Cut(entry, "="); ok {
-			_ = env.Set(k, v)
+	if e.perms.AllowEnv {
+		for _, entry := range os.Environ() {
+			if k, v, ok := strings.Cut(entry, "="); ok {
+				_ = env.Set(k, v)
+			}
 		}
 	}
 
