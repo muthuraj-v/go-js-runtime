@@ -9,17 +9,45 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/dop251/goja"
 
 	"go-js-runtime/engine"
+	"go-js-runtime/minijs"
 )
 
 var version = "dev"
 
+type jsRunner interface {
+	Run(code, name string) (engine.Result, error)
+	RunFile(path string) (engine.Result, error)
+	Reset()
+	SetTimeout(d time.Duration)
+}
+
+type miniAdapter struct {
+	m *minijs.Engine
+}
+
+func (a *miniAdapter) Run(code, name string) (engine.Result, error) {
+	r, err := a.m.Run(code, name)
+	return engine.Result{Output: r.Output, Value: r.Value}, err
+}
+
+func (a *miniAdapter) RunFile(path string) (engine.Result, error) {
+	r, err := a.m.RunFile(path)
+	return engine.Result{Output: r.Output, Value: r.Value}, err
+}
+
+func (a *miniAdapter) Reset()                     { a.m.Reset() }
+func (a *miniAdapter) SetTimeout(d time.Duration) { a.m.SetTimeout(d) }
+
 func main() {
 	evalCode := flag.String("e", "", "run inline JavaScript code")
 	timeout := flag.Duration("t", 0, "execution timeout (e.g. 5s, 200ms; 0 disables)")
+	engineName := flag.String("engine", "goja", "JavaScript engine to use: goja or mini")
+	compare := flag.Bool("compare", false, "run code on both goja and mini and compare results")
 	profilePath := flag.String("profile", "", "write a Goja pprof execution profile to file")
 	showVersion := flag.Bool("v", false, "print version and exit")
 
@@ -31,6 +59,8 @@ Usage:
   go-js-runtime -e "<code>"          Run inline JavaScript
   echo "<code>" | go-js-runtime      Run JavaScript from stdin
   go-js-runtime                      Start interactive REPL
+  go-js-runtime --engine mini <file> Run on the experimental minijs interpreter
+  go-js-runtime --compare <file>     Run on both goja and mini and compare output
   go-js-runtime --profile cpu.pprof  Write execution profile (use with go tool pprof)
   go-js-runtime -v                   Print version
 
@@ -44,6 +74,11 @@ Flags:
 	if *showVersion {
 		fmt.Printf("go-js-runtime %s\n", version)
 		return
+	}
+
+	if *engineName != "goja" && *engineName != "mini" {
+		fmt.Fprintf(os.Stderr, "Error: unknown engine %q (expected goja or mini)\n", *engineName)
+		os.Exit(1)
 	}
 
 	if *profilePath != "" {
@@ -63,15 +98,29 @@ Flags:
 		}()
 	}
 
-	js := engine.New()
+	// Compare mode runs input on both Goja and minijs and prints MATCH/DIFF.
+	if *compare {
+		runCompare(*evalCode, flag.Args(), *timeout)
+		return
+	}
+
+	var runner jsRunner
+	gojaEngine := engine.New()
+	if *engineName == "mini" {
+		runner = &miniAdapter{m: minijs.New()}
+	} else {
+		runner = gojaEngine
+	}
 	if *timeout > 0 {
-		js.SetTimeout(*timeout)
+		runner.SetTimeout(*timeout)
 	}
 
 	// 1. Inline eval mode: go-js-runtime -e "console.log(1 + 2)"
 	if *evalCode != "" {
-		js.SetArgs(append([]string{"go-js-runtime"}, flag.Args()...))
-		res, err := js.Run(*evalCode, "<eval>")
+		if *engineName == "goja" {
+			gojaEngine.SetArgs(append([]string{"go-js-runtime"}, flag.Args()...))
+		}
+		res, err := runner.Run(*evalCode, "<eval>")
 		printResult(res, true)
 		handleExitError(err, true)
 		return
@@ -79,8 +128,10 @@ Flags:
 
 	// 2. File mode: go-js-runtime script.js [args...]
 	if flag.NArg() > 0 {
-		js.SetArgs(append([]string{"go-js-runtime"}, flag.Args()...))
-		res, err := js.RunFile(flag.Arg(0))
+		if *engineName == "goja" {
+			gojaEngine.SetArgs(append([]string{"go-js-runtime"}, flag.Args()...))
+		}
+		res, err := runner.RunFile(flag.Arg(0))
 		printResult(res, false)
 		handleExitError(err, true)
 		return
@@ -96,18 +147,79 @@ Flags:
 		// Strip UTF-8 BOM if PowerShell or another tool added one.
 		data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 
-		res, err := js.Run(string(data), "<stdin>")
+		res, err := runner.Run(string(data), "<stdin>")
 		printResult(res, false)
 		handleExitError(err, true)
 		return
 	}
 
 	// 4. Interactive REPL mode
-	runREPL(js)
+	runREPL(runner, *engineName)
 }
 
-func runREPL(js *engine.Engine) {
-	fmt.Println("go-js-runtime REPL (type .help for commands, .exit to quit)")
+func runCompare(evalCode string, args []string, timeout time.Duration) {
+	var (
+		code     string
+		name     string
+		showVal  bool
+		readFile bool
+	)
+	switch {
+	case evalCode != "":
+		code = evalCode
+		name = "<eval>"
+		showVal = true
+	case len(args) > 0:
+		name = args[0]
+		readFile = true
+	default:
+		fmt.Fprintln(os.Stderr, "Error: --compare requires -e \"<code>\" or a file path")
+		os.Exit(1)
+	}
+
+	runOne := func(r jsRunner) (engine.Result, error, time.Duration) {
+		if timeout > 0 {
+			r.SetTimeout(timeout)
+		}
+		start := time.Now()
+		var (
+			res engine.Result
+			err error
+		)
+		if readFile {
+			res, err = r.RunFile(name)
+		} else {
+			res, err = r.Run(code, name)
+		}
+		return res, err, time.Since(start)
+	}
+
+	gRes, gErr, gDur := runOne(engine.New())
+	mRes, mErr, mDur := runOne(&miniAdapter{m: minijs.New()})
+
+	fmt.Printf("=== goja (%s) ===\n", gDur.Round(time.Microsecond))
+	printResult(gRes, showVal)
+	if gErr != nil {
+		fmt.Println("Error:", engine.FormatError(gErr))
+	}
+
+	fmt.Printf("=== mini (%s) ===\n", mDur.Round(time.Microsecond))
+	printResult(mRes, showVal)
+	if mErr != nil {
+		fmt.Println("Error:", mErr)
+	}
+
+	bothOK := gErr == nil && mErr == nil
+	if bothOK && gRes.Output == mRes.Output && (!showVal || gRes.Value == mRes.Value) {
+		fmt.Println("Result: MATCH")
+		return
+	}
+	fmt.Println("Result: DIFF")
+	os.Exit(1)
+}
+
+func runREPL(js jsRunner, engineName string) {
+	fmt.Printf("go-js-runtime REPL [%s] (type .help for commands, .exit to quit)\n", engineName)
 
 	scanner := bufio.NewScanner(os.Stdin)
 	for {
