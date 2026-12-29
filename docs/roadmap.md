@@ -59,9 +59,15 @@ Goja is a JS engine, not a full runtime. Here's the runtime layer built directly
 
 ```text
 go-js-runtime/
-├── main.go                       # CLI entrypoint (file, -e, stdin, REPL, --profile, -v)
+├── main.go                       # CLI entrypoint (flags, streaming, check, watch, test, profile, compare)
+├── repl.go                       # multi-line REPL with bracket/string tracking
+├── watch.go                      # pure-Go polling --watch runner
+├── repl_test.go                  # REPL multi-line completion tests
 ├── engine/
-│   ├── engine.go                 # Goja VM wrapper, Run, RunFile, Reset, timeout
+│   ├── engine.go                 # Goja VM wrapper, Run, RunFile, Reset, timeout, seed/now, streaming
+│   ├── permissions.go            # Permissions struct & PermissionDeniedError
+│   ├── assert.go                 # built-in assert module
+│   ├── testrunner.go             # built-in *.test.js / *.test.mjs runner
 │   ├── console.go                # console.* implementation & formatting
 │   ├── eventloop.go              # single-goroutine event loop & microtask queue
 │   ├── timers.go                 # setTimeout, setInterval, clear*, queueMicrotask
@@ -81,6 +87,7 @@ go-js-runtime/
 │   ├── async_test.go             # event loop, timer, rejection & fetch tests
 │   ├── runtime_test.go           # top-level await, builtins & require tests
 │   ├── web_and_esm_test.go       # Web globals, Buffer, EventEmitter, ESM, source maps & errors tests
+│   ├── features_test.go          # permissions, determinism, streaming, check, assert & test runner tests
 │   ├── limits_test.go            # Goja caveats, stack limit & benchmarks
 │   ├── compare_test.go           # Goja vs minijs parity tests & benchmarks
 │   └── examples_test.go          # runs every script in examples/
