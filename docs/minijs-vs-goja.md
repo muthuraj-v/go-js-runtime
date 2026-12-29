@@ -48,7 +48,3 @@ Measured on `windows/amd64` (`Intel(R) Core(TM) i7-10610U CPU @ 1.80GHz`):
 | `Loop` (1,000 iterations) | `0.763 ms` | `304 KB / 6,918 allocs` | `0.434 ms` | `98 KB / 6,047 allocs` |
 
 **Why `minijs` beat Goja on the fresh-VM loop:** each benchmark iteration creates a brand-new `engine.New()`, which sets up `console`, timers, `fetch`, `fs`, `path`, `process`, Web globals, `Buffer`, and `EventEmitter`. `minijs.New()` only registers `console.log`. On deeper recursion (`Fib15`), Goja's bytecode VM pulls ahead cleanly with ~6x fewer allocations.
-
-## Next Fun Idea (Optional)
-
-If you ever want to push `minijs/` further, the next natural step is replacing the tree-walker in `eval.go` with a small stack-based bytecode compiler + VM and re-running `BenchmarkCompare`.
