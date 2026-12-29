@@ -1,20 +1,18 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/dop251/goja"
 
-	"go-js-runtime/engine"
-	"go-js-runtime/minijs"
+	"github.com/muthuraj-v/go-js-runtime/engine"
+	"github.com/muthuraj-v/go-js-runtime/minijs"
 )
 
 var version = "dev"
@@ -48,6 +46,16 @@ func main() {
 	timeout := flag.Duration("t", 0, "execution timeout (e.g. 5s, 200ms; 0 disables)")
 	engineName := flag.String("engine", "goja", "JavaScript engine to use: goja or mini")
 	compare := flag.Bool("compare", false, "run code on both goja and mini and compare results")
+	checkOnly := flag.Bool("check", false, "syntax-check JavaScript without executing")
+	watch := flag.Bool("watch", false, "rerun file automatically when it or imported modules change")
+	testMode := flag.Bool("test", false, "discover and run *.test.js / *.test.mjs test files")
+	sandbox := flag.Bool("sandbox", false, "deny net, read, write, and env unless explicitly allowed")
+	allowNet := flag.Bool("allow-net", false, "allow network access via fetch()")
+	allowRead := flag.Bool("allow-read", false, "allow reading local files via fs and require()")
+	allowWrite := flag.Bool("allow-write", false, "allow writing/removing local files via fs")
+	allowEnv := flag.Bool("allow-env", false, "allow reading environment variables via process.env")
+	seed := flag.Int64("seed", 0, "deterministic Math.random() seed")
+	nowStr := flag.String("now", "", "freeze Date.now() / new Date() to an RFC3339 timestamp")
 	profilePath := flag.String("profile", "", "write a Goja pprof execution profile to file")
 	showVersion := flag.Bool("v", false, "print version and exit")
 
@@ -58,7 +66,11 @@ Usage:
   go-js-runtime <file.js>            Run a JavaScript file
   go-js-runtime -e "<code>"          Run inline JavaScript
   echo "<code>" | go-js-runtime      Run JavaScript from stdin
-  go-js-runtime                      Start interactive REPL
+  go-js-runtime                      Start interactive REPL (multi-line supported)
+  go-js-runtime --check <file.js>    Syntax-check without executing
+  go-js-runtime --watch <file.js>    Rerun when file or imports change
+  go-js-runtime --test [paths...]    Run *.test.js / *.test.mjs files
+  go-js-runtime --sandbox <file.js>  Block net, read, write, and env
   go-js-runtime --engine mini <file> Run on the experimental minijs interpreter
   go-js-runtime --compare <file>     Run on both goja and mini and compare output
   go-js-runtime --profile cpu.pprof  Write execution profile (use with go tool pprof)
@@ -79,6 +91,27 @@ Flags:
 	if *engineName != "goja" && *engineName != "mini" {
 		fmt.Fprintf(os.Stderr, "Error: unknown engine %q (expected goja or mini)\n", *engineName)
 		os.Exit(1)
+	}
+
+	visited := make(map[string]bool)
+	flag.Visit(func(f *flag.Flag) {
+		visited[f.Name] = true
+	})
+
+	// Syntax-check mode (--check)
+	if *checkOnly {
+		runCheck(*evalCode, flag.Args())
+		return
+	}
+
+	perms := engine.AllPermissions()
+	if *sandbox || visited["allow-net"] || visited["allow-read"] || visited["allow-write"] || visited["allow-env"] {
+		perms = engine.Permissions{
+			AllowNet:   *allowNet,
+			AllowRead:  *allowRead,
+			AllowWrite: *allowWrite,
+			AllowEnv:   *allowEnv,
+		}
 	}
 
 	if *profilePath != "" {
@@ -104,15 +137,73 @@ Flags:
 		return
 	}
 
-	var runner jsRunner
 	gojaEngine := engine.New()
-	if *engineName == "mini" {
-		runner = &miniAdapter{m: minijs.New()}
-	} else {
-		runner = gojaEngine
+	gojaEngine.SetPermissions(perms)
+	if visited["seed"] {
+		gojaEngine.SetSeed(*seed)
+	}
+	if *nowStr != "" {
+		t, err := time.Parse(time.RFC3339, *nowStr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: invalid --now timestamp %q (expected RFC3339): %v\n", *nowStr, err)
+			os.Exit(1)
+		}
+		gojaEngine.SetNow(t)
 	}
 	if *timeout > 0 {
-		runner.SetTimeout(*timeout)
+		gojaEngine.SetTimeout(*timeout)
+	}
+	// Stream console output live to stdout so long-running timers/scripts print immediately.
+	gojaEngine.SetOutput(os.Stdout)
+
+	// Built-in test runner (--test)
+	if *testMode {
+		targets := flag.Args()
+		if len(targets) == 0 {
+			targets = []string{"."}
+		}
+		summary, err := gojaEngine.RunTests(targets)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
+		if summary.Failed > 0 {
+			os.Exit(1)
+		}
+		return
+	}
+
+	// Watch mode (--watch)
+	if *watch {
+		if flag.NArg() == 0 {
+			fmt.Fprintln(os.Stderr, "Error: --watch requires a file path")
+			os.Exit(1)
+		}
+		watchAndRun(gojaEngine, flag.Arg(0), flag.Args())
+		return
+	}
+
+	var (
+		runner   jsRunner
+		streamed bool
+	)
+	if *engineName == "mini" {
+		runner = &miniAdapter{m: minijs.New()}
+		if *timeout > 0 {
+			runner.SetTimeout(*timeout)
+		}
+	} else {
+		runner = gojaEngine
+		streamed = true
+	}
+
+	printModeResult := func(res engine.Result, showValue bool) {
+		if !streamed && res.Output != "" {
+			fmt.Print(res.Output)
+		}
+		if showValue && res.Value != "" {
+			fmt.Println(res.Value)
+		}
 	}
 
 	// 1. Inline eval mode: go-js-runtime -e "console.log(1 + 2)"
@@ -121,7 +212,7 @@ Flags:
 			gojaEngine.SetArgs(append([]string{"go-js-runtime"}, flag.Args()...))
 		}
 		res, err := runner.Run(*evalCode, "<eval>")
-		printResult(res, true)
+		printModeResult(res, true)
 		handleExitError(err, true)
 		return
 	}
@@ -132,7 +223,7 @@ Flags:
 			gojaEngine.SetArgs(append([]string{"go-js-runtime"}, flag.Args()...))
 		}
 		res, err := runner.RunFile(flag.Arg(0))
-		printResult(res, false)
+		printModeResult(res, false)
 		handleExitError(err, true)
 		return
 	}
@@ -148,13 +239,56 @@ Flags:
 		data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 
 		res, err := runner.Run(string(data), "<stdin>")
-		printResult(res, false)
+		printModeResult(res, false)
 		handleExitError(err, true)
 		return
 	}
 
-	// 4. Interactive REPL mode
+	// 4. Interactive REPL mode (switch off double-printing since output streams live for goja)
+	if streamed {
+		gojaEngine.SetOutput(nil)
+	}
 	runREPL(runner, *engineName)
+}
+
+func runCheck(evalCode string, args []string) {
+	var (
+		code string
+		name string
+	)
+	switch {
+	case evalCode != "":
+		code = evalCode
+		name = "<eval>"
+	case len(args) > 0:
+		name = args[0]
+		data, err := os.ReadFile(name)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
+		code = string(data)
+	default:
+		if stat, err := os.Stdin.Stat(); err == nil && (stat.Mode()&os.ModeCharDevice) == 0 {
+			data, err := io.ReadAll(os.Stdin)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "Error reading stdin:", err)
+				os.Exit(1)
+			}
+			data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+			code = string(data)
+			name = "<stdin>"
+		} else {
+			fmt.Fprintln(os.Stderr, "Error: --check requires a file, -e \"<code>\", or stdin")
+			os.Exit(1)
+		}
+	}
+
+	if err := engine.CheckSyntax(code, name); err != nil {
+		fmt.Fprintln(os.Stderr, "Syntax error:", err)
+		os.Exit(1)
+	}
+	fmt.Printf("OK: %s\n", name)
 }
 
 func runCompare(evalCode string, args []string, timeout time.Duration) {
@@ -216,50 +350,6 @@ func runCompare(evalCode string, args []string, timeout time.Duration) {
 	}
 	fmt.Println("Result: DIFF")
 	os.Exit(1)
-}
-
-func runREPL(js jsRunner, engineName string) {
-	fmt.Printf("go-js-runtime REPL [%s] (type .help for commands, .exit to quit)\n", engineName)
-
-	scanner := bufio.NewScanner(os.Stdin)
-	for {
-		fmt.Print("> ")
-		if !scanner.Scan() {
-			fmt.Println()
-			break
-		}
-
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-
-		switch line {
-		case ".exit", "exit":
-			return
-		case ".reset":
-			js.Reset()
-			fmt.Println("VM reset.")
-			continue
-		case ".help":
-			fmt.Println("Commands: .help, .reset, .exit")
-			continue
-		}
-
-		res, err := js.Run(line, "<repl>")
-		printResult(res, true)
-		if err != nil {
-			var exitErr *engine.ExitError
-			if errors.As(err, &exitErr) {
-				os.Exit(exitErr.Code)
-			}
-			fmt.Fprintln(os.Stderr, "Error:", engine.FormatError(err))
-		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		fmt.Fprintln(os.Stderr, "Input error:", err)
-	}
 }
 
 func handleExitError(err error, exitOnErr bool) {
