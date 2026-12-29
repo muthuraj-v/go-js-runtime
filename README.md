@@ -8,9 +8,11 @@ It's a fun side project built on top of [Goja](https://github.com/dop251/goja) f
 
 ## Try it
 
-Grab a binary for Linux, macOS, or Windows from the [Releases](https://github.com/muthuraj-v/go-js-runtime/releases) page, or build it yourself:
+Install with Go, grab a binary for Linux, macOS, or Windows from the [Releases](https://github.com/muthuraj-v/go-js-runtime/releases) page, or build it yourself:
 
 ```bash
+go install github.com/muthuraj-v/go-js-runtime@latest
+# or from source:
 go build -o go-js-runtime .
 ```
 
@@ -38,6 +40,17 @@ If you want to profile a slow script (uses Goja's built-in profiler):
 ```bash
 ./go-js-runtime --profile cpu.pprof your-script.js
 go tool pprof cpu.pprof
+```
+
+A few extra CLI flags that come in handy:
+
+```bash
+./go-js-runtime --sandbox script.js                      # block net, read, write, env
+./go-js-runtime --allow-read --allow-net script.js       # allow only specific capabilities
+./go-js-runtime --seed 42 --now 2026-01-01T00:00:00Z script.js  # deterministic runs
+./go-js-runtime --check script.js                        # syntax-check without running
+./go-js-runtime --watch script.js                        # rerun on file or import changes
+./go-js-runtime --test examples/tests                    # built-in *.test.js runner
 ```
 
 There's also a tiny from-scratch JS interpreter (`minijs/`) you can play with and compare side by side against Goja:
