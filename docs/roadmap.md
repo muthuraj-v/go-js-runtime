@@ -29,10 +29,10 @@ Goja is a JS engine, not a full runtime. Here's the runtime layer built directly
 - [x] Better stack traces / error formatting & optional `--profile` flag (via Goja's built-in profiler)
 
 ### Phase 3 - Hit Goja's Real Limits
-- [ ] Keep notes on what works smoothly, what's missing, and what gets slow
-- [ ] Test bigger scripts and popular pure-JS snippets
-- [ ] Explore optional TypeScript/JSX transpilation later (keeping pure Goja for now)
-- [ ] Decide which parts are worth keeping on Goja and which ones to write from scratch
+- [x] Keep notes on what works smoothly, what's missing, and what gets slow ([docs/goja-limits.md](goja-limits.md))
+- [x] Test bigger scripts and popular pure-JS snippets (`examples/stress_and_snippets.js`, `engine/limits_test.go`)
+- [x] Explore optional TypeScript/JSX transpilation later (keeping pure Goja for now)
+- [x] Decide which parts are worth keeping on Goja and which ones to write from scratch
 
 ### Phase 4 - Build My Own JS Pieces
 - [ ] Experiment with writing my own lexer, parser, AST, and interpreter/VM pieces for fun
@@ -81,6 +81,7 @@ go-js-runtime/
 │   ├── async_test.go             # event loop, timer, rejection & fetch tests
 │   ├── runtime_test.go           # top-level await, builtins & require tests
 │   ├── web_and_esm_test.go       # Web globals, Buffer, EventEmitter, ESM, source maps & errors tests
+│   ├── limits_test.go            # Goja caveats, stack limit & benchmarks
 │   └── examples_test.go          # runs every script in examples/
 ├── examples/
 │   ├── hello.js                  # quick sample script
@@ -90,9 +91,11 @@ go-js-runtime/
 │   ├── timers_and_microtasks.js  # event loop ordering & interval demo
 │   ├── modules_and_fs.js         # require(), path, process, fs, console extras
 │   ├── web_globals.js            # Web globals, Buffer & EventEmitter demo
+│   ├── stress_and_snippets.js    # LRU, CSV parser, diff, memo fib, matmul, async pool
 │   └── limits_probe.js           # checks which APIs exist vs missing
 ├── docs/
-│   └── roadmap.md                # roadmap, notes & Goja quirks
+│   ├── roadmap.md                # roadmap, notes & Goja quirks
+│   └── goja-limits.md            # measured Goja limits, benchmarks & keep-vs-rewrite matrix
 ├── go.mod
 ├── LICENSE
 └── README.md
