@@ -476,7 +476,7 @@ dd code {
 
 .timeline-strip {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
   gap: 0.9rem;
   margin-top: 1.75rem;
 }
