@@ -65,6 +65,10 @@ func (l *Lexer) NextToken() Token {
 				tok.Type = EQ
 				tok.Literal = "=="
 			}
+		} else if l.peekChar() == '>' {
+			l.readChar()
+			tok.Type = ARROW
+			tok.Literal = "=>"
 		} else {
 			tok.Type = ASSIGN
 			tok.Literal = "="
@@ -171,6 +175,12 @@ func (l *Lexer) NextToken() Token {
 			return Token{Type: ILLEGAL, Literal: lit, Line: tok.Line, Column: tok.Column}
 		}
 		return Token{Type: STRING, Literal: lit, Line: tok.Line, Column: tok.Column}
+	case '`':
+		lit, ok := l.readTemplate()
+		if !ok {
+			return Token{Type: ILLEGAL, Literal: lit, Line: tok.Line, Column: tok.Column}
+		}
+		return Token{Type: TEMPLATE, Literal: lit, Line: tok.Line, Column: tok.Column}
 	case 0:
 		tok.Type = EOF
 		tok.Literal = ""
@@ -273,6 +283,49 @@ func (l *Lexer) readString(quote byte) (string, bool) {
 	}
 	l.readChar() // skip closing quote
 	return b.String(), true
+}
+
+func (l *Lexer) readTemplate() (string, bool) {
+	var b strings.Builder
+	l.readChar() // skip opening backtick
+	braceDepth := 0
+	for l.ch != 0 {
+		if l.ch == '\\' {
+			b.WriteByte(l.ch)
+			l.readChar()
+			if l.ch == 0 {
+				return b.String(), false
+			}
+			b.WriteByte(l.ch)
+			l.readChar()
+			continue
+		}
+		if l.ch == '$' && l.peekChar() == '{' {
+			b.WriteByte('$')
+			b.WriteByte('{')
+			l.readChar()
+			l.readChar()
+			braceDepth++
+			continue
+		}
+		if braceDepth > 0 {
+			if l.ch == '{' {
+				braceDepth++
+			} else if l.ch == '}' {
+				braceDepth--
+			}
+			b.WriteByte(l.ch)
+			l.readChar()
+			continue
+		}
+		if l.ch == '`' {
+			l.readChar() // skip closing backtick
+			return b.String(), true
+		}
+		b.WriteByte(l.ch)
+		l.readChar()
+	}
+	return b.String(), false
 }
 
 func isIdentStart(ch byte) bool {

@@ -7,9 +7,10 @@ const (
 	ILLEGAL TokenType = "ILLEGAL"
 	EOF     TokenType = "EOF"
 
-	IDENT  TokenType = "IDENT"
-	NUMBER TokenType = "NUMBER"
-	STRING TokenType = "STRING"
+	IDENT    TokenType = "IDENT"
+	NUMBER   TokenType = "NUMBER"
+	STRING   TokenType = "STRING"
+	TEMPLATE TokenType = "TEMPLATE"
 
 	// Operators
 	ASSIGN    TokenType = "="
@@ -29,6 +30,7 @@ const (
 	STRICT_NE TokenType = "!=="
 	AND       TokenType = "&&"
 	OR        TokenType = "||"
+	ARROW     TokenType = "=>"
 
 	// Delimiters
 	COMMA     TokenType = ","
@@ -51,6 +53,13 @@ const (
 	IF        TokenType = "IF"
 	ELSE      TokenType = "ELSE"
 	WHILE     TokenType = "WHILE"
+	FOR       TokenType = "FOR"
+	BREAK     TokenType = "BREAK"
+	CONTINUE  TokenType = "CONTINUE"
+	TRY       TokenType = "TRY"
+	CATCH     TokenType = "CATCH"
+	FINALLY   TokenType = "FINALLY"
+	THROW     TokenType = "THROW"
 	TRUE      TokenType = "TRUE"
 	FALSE     TokenType = "FALSE"
 	NULL      TokenType = "NULL"
@@ -75,6 +84,13 @@ var keywords = map[string]TokenType{
 	"if":        IF,
 	"else":      ELSE,
 	"while":     WHILE,
+	"for":       FOR,
+	"break":     BREAK,
+	"continue":  CONTINUE,
+	"try":       TRY,
+	"catch":     CATCH,
+	"finally":   FINALLY,
+	"throw":     THROW,
 	"true":      TRUE,
 	"false":     FALSE,
 	"null":      NULL,
