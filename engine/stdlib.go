@@ -77,10 +77,7 @@ func (e *Engine) buildCryptoModule() *goja.Object {
 			case "base64":
 				return vm.ToValue(base64.StdEncoding.EncodeToString(sum))
 			default:
-				bufObj := vm.Get("Buffer").(*goja.Object)
-				fromFn, _ := goja.AssertFunction(bufObj.Get("from"))
-				val, _ := fromFn(bufObj, vm.ToValue(vm.NewArrayBuffer(sum)))
-				return val
+				return e.wrapBuffer(sum)
 			}
 		})
 		return obj
@@ -112,10 +109,7 @@ func (e *Engine) buildCryptoModule() *goja.Object {
 		if _, err := rand.Read(raw); err != nil {
 			panic(vm.NewGoError(err))
 		}
-		bufObj := vm.Get("Buffer").(*goja.Object)
-		fromFn, _ := goja.AssertFunction(bufObj.Get("from"))
-		val, _ := fromFn(bufObj, vm.ToValue(vm.NewArrayBuffer(raw)))
-		return val
+		return e.wrapBuffer(raw)
 	})
 
 	_ = mod.Set("randomUUID", func(goja.FunctionCall) goja.Value {
