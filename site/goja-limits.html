@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Goja Limits &amp; Benchmarks — go-js-runtime</title>
+  <meta name="description" content="Measured Goja caveats, missing globals, Goja vs Node v24 benchmarks, and what we kept on Goja vs built in Go.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="index.html">
+        <svg class="brand-mark" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
+          <rect width="32" height="32" rx="6" fill="#007d9c"/>
+          <path d="M12.5 8.5c-2.2 0-3 1.1-3 3.1v1.8c0 1.4-.7 2.1-1.9 2.6 1.2.5 1.9 1.2 1.9 2.6v1.8c0 2 .8 3.1 3 3.1M19.5 8.5c2.2 0 3 1.1 3 3.1v1.8c0 1.4.7 2.1 1.9 2.6-1.2.5-1.9 1.2-1.9 2.6v1.8c0 2-.8 3.1-3 3.1" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="16" cy="16" r="1.8" fill="#f5b942"/>
+        </svg>
+        <span>go-js-runtime</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="index.html#why">Why</a>
+        <a href="index.html#how">How it works</a>
+        <a href="index.html#demos">Demos</a>
+        <a href="index.html#benchmarks">Benchmarks</a>
+        <a href="index.html#quirks">Quirks</a>
+        <a href="embedding.html">Docs</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn btn-quiet" href="https://github.com/muthuraj-v/go-js-runtime/releases" target="_blank" rel="noreferrer">Releases</a>
+        <a class="btn btn-primary" href="https://github.com/muthuraj-v/go-js-runtime" target="_blank" rel="noreferrer">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="docs-band">
+    <div class="container docs-layout">
+      <aside class="docs-sidebar" aria-label="Documentation">
+        <a class="docs-back" href="index.html">&larr; Back to home</a>
+        <p class="docs-nav-title">Docs</p>
+        <a class="docs-link" href="embedding.html">Embedding guide</a>
+        <a class="docs-link" href="roadmap.html">Roadmap</a>
+        <a class="docs-link is-active" href="goja-limits.html" aria-current="page">Goja limits</a>
+        <a class="docs-link" href="minijs.html">minijs vs Goja</a>
+        <a class="docs-link" href="contributing.html">Contributing</a>
+      </aside>
+
+      <article class="docs-article">
+        <h1>Goja Real Limits &amp; Benchmarks</h1>
+        <p class="docs-lead">Measured directly against <code>github.com/dop251/goja v0.0.0-20260906210903-70ad66ec7ce4</code> on Windows (<code>i7-10610U @ 1.80GHz</code>).</p>
+
+        <h2>What works smoothly</h2>
+        <ul>
+          <li>ES5.1 and most ES6+ syntax: classes, destructuring, spread/rest, arrow functions, <code>Map</code>/<code>Set</code>, <code>Symbol</code>, <code>?.</code>, <code>??</code>, generators, <code>BigInt</code>, <code>Proxy</code>, <code>WeakMap</code>, <code>Promise</code>, <code>async</code>/<code>await</code>, and <code>AggregateError</code>.</li>
+          <li><code>RegExp</code> lookbehind (<code>(?&lt;=a)b</code> &rarr; <code>true</code>).</li>
+          <li>Real-world pure-JS patterns in <code>examples/stress_and_snippets.js</code> (LRU cache, CSV parser, deep object diff, memoized Fibonacci, 20&times;20 matrix multiply, async concurrency pool) pass in ~20&nbsp;ms.</li>
+          <li><code>vm.SetMaxCallStackSize(64)</code> stops runaway recursion cleanly with <code>StackOverflowError</code>, and the VM recovers right after.</li>
+          <li>Built-in pprof execution profiling (<code>--profile</code>) and source maps (<code>parser.WithSourceMapLoader</code>).</li>
+        </ul>
+
+        <h2>Confirmed gaps &amp; quirks</h2>
+        <div class="table-wrap">
+          <table class="docs-table">
+            <thead>
+              <tr>
+                <th>Area</th>
+                <th>Observed result</th>
+                <th>Why / how we handled it</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>JSON.parse('"\uD800"')</code></td>
+                <td><code>"fffd"</code> (spec: <code>"d800"</code>)</td>
+                <td>Uses Go's UTF-8 decoder, replacing unpaired UTF-16 surrogates.</td>
+              </tr>
+              <tr>
+                <td><code>Date.UTC</code> overflow</td>
+                <td><code>29256</code> (spec: <code>29312</code>)</td>
+                <td>Go integer epoch math overflows on extreme arguments.</td>
+              </tr>
+              <tr>
+                <td>Missing ES globals</td>
+                <td><code>Intl</code>, <code>WeakRef</code>, <code>FinalizationRegistry</code>, <code>SharedArrayBuffer</code>, <code>Atomics</code></td>
+                <td><code>AggregateError</code> is present.</td>
+              </tr>
+              <tr>
+                <td>Native ES modules</td>
+                <td><code>goja.Parse</code> rejects <code>export</code></td>
+                <td>Handled by our pure-Go ESM-to-CJS transform in <code>engine/esm.go</code>.</td>
+              </tr>
+              <tr>
+                <td>Runtime APIs</td>
+                <td>None built in</td>
+                <td>Event loop, timers, <code>fetch</code>, <code>http</code>, <code>fs</code>, <code>crypto</code>, <code>require</code>, and Web globals all supplied in Go.</td>
+              </tr>
+              <tr>
+                <td>Concurrency</td>
+                <td>Not goroutine-safe</td>
+                <td>Single-goroutine channel event loop.</td>
+              </tr>
+              <tr>
+                <td>Windows source maps</td>
+                <td><code>url.Parse</code> breaks on <code>C:\...</code></td>
+                <td>Normalized script names with <code>filepath.ToSlash</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Benchmarks: Goja vs Node.js v24.14.0</h2>
+        <div class="code-pane">
+          <div class="pane-head">
+            <span>Run Goja benchmarks locally</span>
+            <button type="button" class="copy-btn copy-btn-dark" data-copy-target="lim-bench-cmd">Copy</button>
+          </div>
+          <pre><code id="lim-bench-cmd">go test -run=^$ -bench="Benchmark(Fib20|JSONRoundTrip|ObjectAlloc|ArrayMapFilter)" -benchmem -benchtime=500ms ./engine</code></pre>
+        </div>
+
+        <div class="table-wrap">
+          <table class="docs-table">
+            <thead>
+              <tr>
+                <th>Benchmark</th>
+                <th class="num">Goja</th>
+                <th class="num">Goja alloc</th>
+                <th class="num">Node v24</th>
+                <th class="num">Ratio</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>Fib20</code> (recursive)</td>
+                <td class="num">3.697 ms</td>
+                <td class="num">3,108 B / 47</td>
+                <td class="num">0.079 ms</td>
+                <td class="num">~47&times;</td>
+              </tr>
+              <tr>
+                <td><code>JSONRoundTrip</code> (200 objs)</td>
+                <td class="num">0.642 ms</td>
+                <td class="num">384 KB / 8,671</td>
+                <td class="num">0.084 ms</td>
+                <td class="num">~7.6&times;</td>
+              </tr>
+              <tr>
+                <td><code>ObjectAlloc</code> (5,000 objs)</td>
+                <td class="num">4.606 ms</td>
+                <td class="num">3.15 MB / 64,022</td>
+                <td class="num">0.005 ms</td>
+                <td class="num">~1000&times;</td>
+              </tr>
+              <tr>
+                <td><code>ArrayMapFilter</code> (2,000 ints)</td>
+                <td class="num">1.383 ms</td>
+                <td class="num">239 KB / 14,141</td>
+                <td class="num">0.039 ms</td>
+                <td class="num">~35&times;</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="docs-callout">
+          <strong>Takeaway:</strong> Goja shines when Go does the heavy lifting (I/O, JSON, HTTP) and scripts are glue logic. V8 pulls far ahead on tight loops that allocate thousands of short-lived objects because its JIT eliminates those allocations.
+        </div>
+
+        <h2>Optional TypeScript / JSX evaluation</h2>
+        <p>Keeping <code>go.mod</code> strictly pure Go + Goja for now preserves a ~10&nbsp;MB static binary with zero extra dependencies. Adding <code>github.com/evanw/esbuild/pkg/api</code> later remains an option if a project ever genuinely needs TS/JSX transpilation.</p>
+
+        <h2>What to keep on Goja vs write from scratch</h2>
+        <div class="table-wrap">
+          <table class="docs-table">
+            <thead>
+              <tr>
+                <th>Layer</th>
+                <th>Decision</th>
+                <th>Why</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>ES5.1 / ES6+ VM, <code>RegExp</code>, <code>Promise</code>, sourcemaps, profiler</td>
+                <td>Keep on Goja</td>
+                <td>Years of TC39 test262 compliance that would take ages to match.</td>
+              </tr>
+              <tr>
+                <td>Runtime layer (event loop, timers, <code>fetch</code>, <code>http</code>, <code>fs</code>, <code>crypto</code>, <code>require</code>, Web globals)</td>
+                <td>Own in Go (<code>engine/</code>)</td>
+                <td>Small, readable, idiomatic Go with zero <code>goja_nodejs</code> black box.</td>
+              </tr>
+              <tr>
+                <td>Learning interpreter (lexer, parser, AST, eval)</td>
+                <td>Write from scratch (<code>minijs/</code>)</td>
+                <td>Hands-on way to understand how JS engines work internally.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="docs-pager">
+          <a href="roadmap.html">&larr; Roadmap</a>
+          <a href="minijs.html">minijs vs Goja &rarr;</a>
+        </div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
+          <rect width="32" height="32" rx="6" fill="#007d9c"/>
+          <path d="M12.5 8.5c-2.2 0-3 1.1-3 3.1v1.8c0 1.4-.7 2.1-1.9 2.6 1.2.5 1.9 1.2 1.9 2.6v1.8c0 2 .8 3.1 3 3.1M19.5 8.5c2.2 0 3 1.1 3 3.1v1.8c0 1.4.7 2.1 1.9 2.6-1.2.5-1.9 1.2-1.9 2.6v1.8c0 2-.8 3.1-3 3.1" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="16" cy="16" r="1.8" fill="#f5b942"/>
+        </svg>
+        <span>go-js-runtime &middot; MIT License</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/muthuraj-v/go-js-runtime" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://github.com/muthuraj-v/go-js-runtime/releases" target="_blank" rel="noreferrer">Releases</a>
+        <a href="https://pkg.go.dev/github.com/muthuraj-v/go-js-runtime/engine" target="_blank" rel="noreferrer">pkg.go.dev</a>
+        <a href="embedding.html">Embedding</a>
+        <a href="roadmap.html">Roadmap</a>
+        <a href="goja-limits.html">Goja limits</a>
+        <a href="minijs.html">minijs vs Goja</a>
+        <a href="contributing.html">Contributing</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
