@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>go-js-runtime — Run JavaScript with just Go</title>
+  <meta name="description" content="A pure-Go JavaScript runtime and CLI with zero browsers, zero V8, and zero CGo. Built on Goja with a custom event loop, fetch, HTTP server, permissions, and a scratch-built minijs interpreter.">
+  <meta property="og:title" content="go-js-runtime — Run JavaScript with just Go">
+  <meta property="og:description" content="One ~10 MB pure-Go binary: event loop, fetch, http.createServer, fs, crypto, scoped permissions, ESM, and a from-scratch minijs interpreter.">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="#top">
+        <svg class="brand-mark" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
+          <rect width="32" height="32" rx="6" fill="#007d9c"/>
+          <path d="M12.5 8.5c-2.2 0-3 1.1-3 3.1v1.8c0 1.4-.7 2.1-1.9 2.6 1.2.5 1.9 1.2 1.9 2.6v1.8c0 2 .8 3.1 3 3.1M19.5 8.5c2.2 0 3 1.1 3 3.1v1.8c0 1.4.7 2.1 1.9 2.6-1.2.5-1.9 1.2-1.9 2.6v1.8c0 2-.8 3.1-3 3.1" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="16" cy="16" r="1.8" fill="#f5b942"/>
+        </svg>
+        <span>go-js-runtime</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#why">Why</a>
+        <a href="#how">How it works</a>
+        <a href="#demos">Demos</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="#quirks">Quirks</a>
+        <a href="embedding.html">Docs</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="btn btn-quiet" href="https://github.com/muthuraj-v/go-js-runtime/releases" target="_blank" rel="noreferrer">Releases</a>
+        <a class="btn btn-primary" href="https://github.com/muthuraj-v/go-js-runtime" target="_blank" rel="noreferrer">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="hero-kicker">Pure Go &middot; Zero browsers &middot; Zero CGo &middot; MIT License</p>
+          <h1>Run JavaScript with just Go.</h1>
+          <p class="hero-lead">
+            I wanted to see how far a single ~10&nbsp;MB Go binary could get running real JavaScript without Chromium, V8, or Node. It started on Goja, grew its own event loop, <code>fetch</code>, HTTP server, and Deno-style permissions, and ended up with a tiny from-scratch JS interpreter sitting right beside it.
+          </p>
+
+          <div class="install-box">
+            <code id="install-cmd">go install github.com/muthuraj-v/go-js-runtime@latest</code>
+            <button type="button" class="copy-btn" data-copy-target="install-cmd">Copy</button>
+          </div>
+
+          <div class="hero-links">
+            <a class="btn btn-primary" href="https://github.com/muthuraj-v/go-js-runtime/releases" target="_blank" rel="noreferrer">Download binary</a>
+            <a class="btn btn-outline" href="#demos">Explore examples</a>
+            <a class="text-link" href="https://pkg.go.dev/github.com/muthuraj-v/go-js-runtime/engine" target="_blank" rel="noreferrer">pkg.go.dev docs</a>
+          </div>
+
+          <dl class="hero-facts">
+            <div>
+              <dt>Binary size</dt>
+              <dd>~10 MB static</dd>
+            </div>
+            <div>
+              <dt>Platforms</dt>
+              <dd>Linux, macOS, Windows</dd>
+            </div>
+            <div>
+              <dt>Engines inside</dt>
+              <dd>Goja + minijs</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="hero-terminal" aria-label="Interactive terminal demo">
+          <div class="terminal-bar">
+            <span class="terminal-label">shell</span>
+            <div class="terminal-tabs" role="tablist" aria-label="Terminal commands">
+              <button type="button" class="term-tab is-active" role="tab" aria-selected="true" data-term="http">http</button>
+              <button type="button" class="term-tab" role="tab" aria-selected="false" data-term="sandbox">--sandbox</button>
+              <button type="button" class="term-tab" role="tab" aria-selected="false" data-term="compare">--compare</button>
+              <button type="button" class="term-tab" role="tab" aria-selected="false" data-term="crypto">crypto</button>
+              <button type="button" class="term-tab" role="tab" aria-selected="false" data-term="seed">--seed</button>
+            </div>
+            <button type="button" class="term-replay" id="term-replay" title="Replay output">Replay</button>
+          </div>
+          <div class="terminal-body">
+            <div class="terminal-cmd-line">
+              <span class="prompt">$</span>
+              <code id="term-cmd">go-js-runtime examples/http_server.js</code>
+            </div>
+            <pre id="term-output" class="terminal-output" aria-live="polite"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="why" class="band">
+      <div class="container story-grid">
+        <div class="section-head">
+          <h2>Why I built this</h2>
+          <p class="section-note">Curiosity first, shortcuts last.</p>
+        </div>
+        <div class="story-body">
+          <p>
+            Most ways to run JavaScript from Go either shell out to Node or pull in V8 through CGo. Both work, yet neither feels like Go: builds get heavy, cross-compiling breaks, and you never really see how the runtime works underneath.
+          </p>
+          <p>
+            So I took a simpler route in four phases. First, wrap <a href="https://github.com/dop251/goja" target="_blank" rel="noreferrer">Goja</a> in a clean CLI and learn everything it gives you out of the box. Second, build the missing runtime layer in plain Go instead of hiding it behind a black-box library: an event loop, timers, <code>fetch</code>, <code>http.createServer</code>, <code>fs</code>, <code>crypto</code>, <code>require</code>, ESM transforms, and Web globals. Third, measure where Goja actually hits limits. Fourth, write a tiny standalone JS interpreter (<code>minijs/</code>) from scratch with its own lexer, Pratt parser, AST, and evaluator just to compare the two side by side.
+          </p>
+          <p>
+            It isn't trying to replace Node or V8. It's a clean, embeddable pure-Go runtime and a fun record of what happens when you keep pushing one dependency-light binary.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section id="how" class="band band-tinted">
+      <div class="container">
+        <div class="section-head-wide">
+          <h2>How it works under the hood</h2>
+          <p>One core rule drives everything: Goja's VM and <code>vm.NewPromise()</code> callbacks aren't goroutine-safe, so every async job hands work back to a single event-loop goroutine over a Go channel.</p>
+        </div>
+
+        <figure class="arch-figure">
+          <svg viewBox="0 0 920 330" class="arch-svg" role="img" aria-label="Architecture diagram showing CLI routing to either the Goja-backed engine package with a single-goroutine event loop or the standalone minijs interpreter">
+            <rect x="0" y="0" width="920" height="330" rx="8" fill="#ffffff" stroke="#d7dfe4" stroke-width="1"/>
+
+            <!-- CLI -->
+            <rect x="28" y="108" width="150" height="114" rx="6" fill="#0f1a22"/>
+            <text x="103" y="138" text-anchor="middle" fill="#8fd3e4" font-family="JetBrains Mono, monospace" font-size="13" font-weight="500">CLI (main.go)</text>
+            <text x="103" y="162" text-anchor="middle" fill="#d8e3ea" font-family="IBM Plex Sans, sans-serif" font-size="12">file / -e / stdin / REPL</text>
+            <text x="103" y="182" text-anchor="middle" fill="#d8e3ea" font-family="IBM Plex Sans, sans-serif" font-size="12">--sandbox  --seed  --now</text>
+            <text x="103" y="202" text-anchor="middle" fill="#d8e3ea" font-family="IBM Plex Sans, sans-serif" font-size="12">--watch  --test  --compare</text>
+
+            <!-- Connectors CLI -> engine & minijs -->
+            <path d="M178 145 L245 100" fill="none" stroke="#007d9c" stroke-width="2"/>
+            <polygon points="247,99 237,100 242,108" fill="#007d9c"/>
+            <path d="M178 185 L245 258" fill="none" stroke="#d97706" stroke-width="2"/>
+            <polygon points="247,260 243,250 236,256" fill="#d97706"/>
+
+            <!-- engine/ container -->
+            <rect x="250" y="24" width="642" height="192" rx="6" fill="#f5f7f8" stroke="#007d9c" stroke-width="1.5"/>
+            <text x="270" y="48" fill="#007d9c" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600">engine/  (default, reusable Go package — no stdout or os.Exit)</text>
+
+            <!-- Event loop box -->
+            <rect x="270" y="64" width="210" height="132" rx="5" fill="#ffffff" stroke="#c3d0d8"/>
+            <text x="375" y="88" text-anchor="middle" fill="#142029" font-family="IBM Plex Sans, sans-serif" font-size="13" font-weight="600">Single-Goroutine Event Loop</text>
+            <text x="375" y="112" text-anchor="middle" fill="#4e616e" font-family="JetBrains Mono, monospace" font-size="11.5">1. Sync JS via Goja VM</text>
+            <text x="375" y="132" text-anchor="middle" fill="#4e616e" font-family="JetBrains Mono, monospace" font-size="11.5">2. Drain microtasks / Promises</text>
+            <text x="375" y="152" text-anchor="middle" fill="#4e616e" font-family="JetBrains Mono, monospace" font-size="11.5">3. Pull next macrotask chan</text>
+            <text x="375" y="176" text-anchor="middle" fill="#007d9c" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="500">ctx timeout + onCancel hooks</text>
+
+            <!-- Channel arrow -->
+            <path d="M510 130 L482 130" fill="none" stroke="#007d9c" stroke-width="2"/>
+            <polygon points="480,130 489,125 489,135" fill="#007d9c"/>
+
+            <!-- Background workers -->
+            <rect x="512" y="64" width="166" height="132" rx="5" fill="#ffffff" stroke="#c3d0d8"/>
+            <text x="595" y="88" text-anchor="middle" fill="#142029" font-family="IBM Plex Sans, sans-serif" font-size="13" font-weight="600">Go Workers</text>
+            <text x="595" y="114" text-anchor="middle" fill="#4e616e" font-family="JetBrains Mono, monospace" font-size="11.5">time.AfterFunc</text>
+            <text x="595" y="135" text-anchor="middle" fill="#4e616e" font-family="JetBrains Mono, monospace" font-size="11.5">net/http client</text>
+            <text x="595" y="156" text-anchor="middle" fill="#4e616e" font-family="JetBrains Mono, monospace" font-size="11.5">http.Server</text>
+            <text x="595" y="177" text-anchor="middle" fill="#4e616e" font-family="JetBrains Mono, monospace" font-size="11.5">fs.promises I/O</text>
+
+            <!-- Permissions + stdlib -->
+            <rect x="698" y="64" width="174" height="132" rx="5" fill="#ffffff" stroke="#c3d0d8"/>
+            <text x="785" y="88" text-anchor="middle" fill="#142029" font-family="IBM Plex Sans, sans-serif" font-size="13" font-weight="600">Runtime &amp; Guardrails</text>
+            <text x="785" y="114" text-anchor="middle" fill="#4e616e" font-family="JetBrains Mono, monospace" font-size="11.5">Permissions allowlists</text>
+            <text x="785" y="135" text-anchor="middle" fill="#4e616e" font-family="JetBrains Mono, monospace" font-size="11.5">require() + ESM transform</text>
+            <text x="785" y="156" text-anchor="middle" fill="#4e616e" font-family="JetBrains Mono, monospace" font-size="11.5">crypto, os, util, path</text>
+            <text x="785" y="177" text-anchor="middle" fill="#4e616e" font-family="JetBrains Mono, monospace" font-size="11.5">Web globals &amp; sourcemaps</text>
+
+            <!-- minijs/ container -->
+            <rect x="250" y="232" width="642" height="74" rx="6" fill="#fffaf2" stroke="#d97706" stroke-width="1.5"/>
+            <text x="270" y="256" fill="#b45309" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600">minijs/  (--engine mini, zero Goja imports — pure Go stdlib)</text>
+
+            <rect x="270" y="266" width="122" height="28" rx="4" fill="#ffffff" stroke="#e9c896"/>
+            <text x="331" y="284" text-anchor="middle" fill="#142029" font-family="JetBrains Mono, monospace" font-size="11.5">Lexer</text>
+            <path d="M394 280 L414 280" stroke="#b45309" stroke-width="1.8"/>
+            <polygon points="416,280 409,276 409,284" fill="#b45309"/>
+
+            <rect x="418" y="266" width="136" height="28" rx="4" fill="#ffffff" stroke="#e9c896"/>
+            <text x="486" y="284" text-anchor="middle" fill="#142029" font-family="JetBrains Mono, monospace" font-size="11.5">Pratt Parser</text>
+            <path d="M556 280 L576 280" stroke="#b45309" stroke-width="1.8"/>
+            <polygon points="578,280 571,276 571,284" fill="#b45309"/>
+
+            <rect x="580" y="266" width="94" height="28" rx="4" fill="#ffffff" stroke="#e9c896"/>
+            <text x="627" y="284" text-anchor="middle" fill="#142029" font-family="JetBrains Mono, monospace" font-size="11.5">AST</text>
+            <path d="M676 280 L696 280" stroke="#b45309" stroke-width="1.8"/>
+            <polygon points="698,280 691,276 691,284" fill="#b45309"/>
+
+            <rect x="700" y="266" width="172" height="28" rx="4" fill="#ffffff" stroke="#e9c896"/>
+            <text x="786" y="284" text-anchor="middle" fill="#142029" font-family="JetBrains Mono, monospace" font-size="11.5">Tree-Walker + Closures</text>
+          </svg>
+        </figure>
+
+        <div class="timeline-strip" aria-label="Release progression">
+          <div class="milestone">
+            <span class="tag-pill">v1.0.1</span>
+            <p>CLI, REPL, tests, CI &amp; cross-OS releases</p>
+          </div>
+          <div class="milestone">
+            <span class="tag-pill">v1.2.0</span>
+            <p>Event loop, <code>fetch</code>, <code>require</code>, ESM, Web globals, source maps</p>
+          </div>
+          <div class="milestone">
+            <span class="tag-pill">v1.3.0</span>
+            <p>Goja limits probe, stress snippets &amp; Node benchmarks</p>
+          </div>
+          <div class="milestone">
+            <span class="tag-pill">v1.4.0</span>
+            <p>From-scratch <code>minijs/</code> engine &amp; <code>--compare</code></p>
+          </div>
+          <div class="milestone">
+            <span class="tag-pill">v1.5.0</span>
+            <p>Permissions, <code>--seed</code>/<code>--now</code>, <code>--test</code>, <code>--watch</code>, <code>go install</code></p>
+          </div>
+          <div class="milestone milestone-next">
+            <span class="tag-pill">main</span>
+            <p>Scoped allowlists, <code>http.createServer</code>, <code>crypto</code>/<code>os</code>/<code>util</code>, modern <code>minijs</code></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="demos" class="band">
+      <div class="container">
+        <div class="section-head-wide">
+          <h2>What it can actually run</h2>
+          <p>Every snippet below is a real file from <code>examples/</code> paired with its captured output.</p>
+        </div>
+
+        <div class="feature-tabs" role="tablist" aria-label="Feature examples">
+          <button type="button" class="feat-tab is-active" role="tab" aria-selected="true" data-feat="http">http.createServer</button>
+          <button type="button" class="feat-tab" role="tab" aria-selected="false" data-feat="perms">Scoped permissions</button>
+          <button type="button" class="feat-tab" role="tab" aria-selected="false" data-feat="stdlib">crypto, os &amp; util</button>
+          <button type="button" class="feat-tab" role="tab" aria-selected="false" data-feat="fs">fs.promises</button>
+          <button type="button" class="feat-tab" role="tab" aria-selected="false" data-feat="test">Built-in --test</button>
+          <button type="button" class="feat-tab" role="tab" aria-selected="false" data-feat="mini">minijs vs Goja</button>
+        </div>
+
+        <div class="code-split">
+          <div class="code-pane">
+            <div class="pane-head">
+              <span id="feat-file">examples/http_server.js</span>
+              <button type="button" class="copy-btn copy-btn-dark" data-copy-target="feat-code">Copy</button>
+            </div>
+            <pre><code id="feat-code"></code></pre>
+          </div>
+          <div class="code-pane output-pane">
+            <div class="pane-head">
+              <span id="feat-cmd">go-js-runtime examples/http_server.js</span>
+            </div>
+            <pre><code id="feat-output"></code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks" class="band band-tinted">
+      <div class="container">
+        <div class="bench-header">
+          <div>
+            <h2>Honest benchmarks</h2>
+            <p>Measured locally on Windows (<code>i7-10610U @ 1.80GHz</code>). Lower bars are faster — no cherry-picking.</p>
+          </div>
+          <div class="bench-toggle" role="tablist" aria-label="Benchmark datasets">
+            <button type="button" class="bench-btn is-active" role="tab" aria-selected="true" data-bench="node">Goja vs Node v24</button>
+            <button type="button" class="bench-btn" role="tab" aria-selected="false" data-bench="mini">Fresh VM: Goja vs minijs</button>
+          </div>
+        </div>
+
+        <div class="bench-panel">
+          <div class="bench-legend" id="bench-legend"></div>
+          <div id="bench-rows" class="bench-rows"></div>
+          <p class="bench-takeaway" id="bench-takeaway"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="quirks" class="band">
+      <div class="container">
+        <div class="section-head-wide">
+          <h2>Fun bugs &amp; Goja quirks I hit</h2>
+          <p>The whole point of building this instead of grabbing a wrapper library is actually bumping into the weird stuff yourself.</p>
+        </div>
+
+        <div class="quirks-grid">
+          <article class="quirk-item">
+            <h3>Windows backslashes broke source maps</h3>
+            <p><code>go-sourcemap</code> calls <code>url.Parse</code> on the filename. On Windows, <code>C:\Users\...</code> failed to parse and Goja silently dropped the map. Normalizing paths with <code>filepath.ToSlash</code> fixed it everywhere.</p>
+          </article>
+          <article class="quirk-item">
+            <h3><code>SrcName()</code> vs <code>Position().Filename</code></h3>
+            <p>Even after source maps loaded, stack traces still showed <code>out.js</code> instead of <code>original.ts</code>. Turns out Goja puts the mapped source name inside <code>frame.Position().Filename</code>, not <code>frame.SrcName()</code>.</p>
+          </article>
+          <article class="quirk-item">
+            <h3>No native <code>import</code> / <code>export</code> AST nodes</h3>
+            <p>Goja's parser rejects ES module syntax in this version (<code>Unexpected reserved word</code>). A small pure-Go ESM-to-CommonJS transform in <code>engine/esm.go</code> handles everyday <code>import</code>/<code>export</code> cleanly with zero extra deps.</p>
+          </article>
+          <article class="quirk-item">
+            <h3><code>EventEmitter</code> leaked into global scope</h3>
+            <p>Evaluating the built-in class directly put <code>EventEmitter</code> on the global object, breaking <code>const EventEmitter = require("events")</code> with a redeclaration error. Wrapping it in an IIFE fixed it instantly.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="embed" class="band band-tinted">
+      <div class="container embed-grid">
+        <div>
+          <h2>Embed it in Go</h2>
+          <p><code>engine/</code> never prints to stdout or calls <code>os.Exit</code> directly. Give it a writer, lock down permissions, freeze the clock for tests, and run user scripts safely.</p>
+          <ul class="embed-list">
+            <li><code>SetPermissions(engine.Permissions{...})</code> for host/path/env allowlists</li>
+            <li><code>SetOutput(w)</code> to stream <code>console.*</code> live to any <code>io.Writer</code></li>
+            <li><code>SetSeed</code> and <code>SetNow</code> for deterministic scripts</li>
+            <li><code>CheckSyntax</code> and <code>RunTests</code> ready out of the box</li>
+          </ul>
+          <a class="text-link" href="embedding.html">Read the embedding guide</a>
+        </div>
+
+        <div class="code-pane">
+          <div class="pane-head">
+            <span>main.go</span>
+            <button type="button" class="copy-btn copy-btn-dark" data-copy-target="embed-code">Copy</button>
+          </div>
+          <pre><code id="embed-code">js := engine.New()
+js.SetTimeout(2 * time.Second)
+js.SetOutput(os.Stdout)
+js.SetPermissions(engine.Permissions{
+    AllowNet:  true,
+    NetHosts:  []string{"api.github.com"},
+    AllowRead: true,
+    ReadPaths: []string{"./data"},
+})
+
+res, err := js.Run(`console.log("hi"); 20 + 22`, "hello.js")
+if err != nil {
+    fmt.Fprintln(os.Stderr, engine.FormatError(err))
+    return
+}
+fmt.Println("Returned:", res.Value)</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
+          <rect width="32" height="32" rx="6" fill="#007d9c"/>
+          <path d="M12.5 8.5c-2.2 0-3 1.1-3 3.1v1.8c0 1.4-.7 2.1-1.9 2.6 1.2.5 1.9 1.2 1.9 2.6v1.8c0 2 .8 3.1 3 3.1M19.5 8.5c2.2 0 3 1.1 3 3.1v1.8c0 1.4.7 2.1 1.9 2.6-1.2.5-1.9 1.2-1.9 2.6v1.8c0 2-.8 3.1-3 3.1" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="16" cy="16" r="1.8" fill="#f5b942"/>
+        </svg>
+        <span>go-js-runtime &middot; MIT License</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/muthuraj-v/go-js-runtime" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://github.com/muthuraj-v/go-js-runtime/releases" target="_blank" rel="noreferrer">Releases</a>
+        <a href="https://pkg.go.dev/github.com/muthuraj-v/go-js-runtime/engine" target="_blank" rel="noreferrer">pkg.go.dev</a>
+        <a href="embedding.html">Embedding</a>
+        <a href="roadmap.html">Roadmap</a>
+        <a href="goja-limits.html">Goja limits</a>
+        <a href="minijs.html">minijs vs Goja</a>
+        <a href="contributing.html">Contributing</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
