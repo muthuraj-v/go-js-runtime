@@ -22,6 +22,7 @@ type eventLoop struct {
 	active     int
 	ctx        context.Context
 	cancel     context.CancelFunc
+	closers    []func()
 }
 
 func newEventLoop(e *Engine) *eventLoop {
@@ -46,7 +47,12 @@ func (l *eventLoop) startRun(timeout time.Duration) {
 	l.tasks = make(chan func() error, 16)
 	l.timers = make(map[int64]*timerEntry)
 	l.microtasks = nil
+	l.closers = nil
 	l.active = 0
+}
+
+func (l *eventLoop) onCancel(fn func()) {
+	l.closers = append(l.closers, fn)
 }
 
 func (l *eventLoop) enqueueMicrotask(fn func() error) {
@@ -90,6 +96,11 @@ func (l *eventLoop) drain() error {
 func (l *eventLoop) cancelAll() {
 	if l.cancel != nil {
 		l.cancel()
+	}
+	closers := l.closers
+	l.closers = nil
+	for _, fn := range closers {
+		fn()
 	}
 	for id, entry := range l.timers {
 		entry.timer.Stop()
