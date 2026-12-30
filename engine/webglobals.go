@@ -464,10 +464,35 @@ func (e *Engine) bytesToUint8Array(data []byte) goja.Value {
 }
 
 func extractBytes(v goja.Value) []byte {
-	if ab, ok := v.Export().(goja.ArrayBuffer); ok {
-		return ab.Bytes()
+	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+		return nil
+	}
+	// Fast path for JS strings without calling Export().
+	if s, ok := v.(goja.String); ok {
+		return []byte(s.String())
 	}
 	if obj, ok := v.(*goja.Object); ok {
+		// Fast path for TypedArrays / Buffer (views backed by an ArrayBuffer):
+		// slice the backing Go byte slice directly in O(1) with zero per-byte lookups.
+		if abVal := obj.Get("buffer"); abVal != nil && !goja.IsUndefined(abVal) && !goja.IsNull(abVal) {
+			if ab, ok := abVal.Export().(goja.ArrayBuffer); ok {
+				raw := ab.Bytes()
+				offset := 0
+				if ov := obj.Get("byteOffset"); ov != nil && !goja.IsUndefined(ov) {
+					offset = int(ov.ToInteger())
+				}
+				length := len(raw) - offset
+				if lv := obj.Get("byteLength"); lv != nil && !goja.IsUndefined(lv) {
+					length = int(lv.ToInteger())
+				}
+				if offset >= 0 && length >= 0 && offset+length <= len(raw) {
+					return raw[offset : offset+length]
+				}
+			}
+		}
+		if ab, ok := obj.Export().(goja.ArrayBuffer); ok {
+			return ab.Bytes()
+		}
 		if lenVal := obj.Get("length"); lenVal != nil && !goja.IsUndefined(lenVal) {
 			n := int(lenVal.ToInteger())
 			out := make([]byte, n)
