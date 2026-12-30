@@ -122,6 +122,22 @@ func (p *Parser) parseStatement() Statement {
 		return p.parseIfStatement()
 	case WHILE:
 		return p.parseWhileStatement()
+	case FOR:
+		return p.parseForStatement()
+	case BREAK:
+		if p.peek.Type == SEMICOLON {
+			p.nextToken()
+		}
+		return &BreakStatement{}
+	case CONTINUE:
+		if p.peek.Type == SEMICOLON {
+			p.nextToken()
+		}
+		return &ContinueStatement{}
+	case THROW:
+		return p.parseThrowStatement()
+	case TRY:
+		return p.parseTryStatement()
 	case LBRACE:
 		return p.parseBlockStatement()
 	default:
@@ -218,6 +234,87 @@ func (p *Parser) parseWhileStatement() *WhileStatement {
 	return stmt
 }
 
+func (p *Parser) parseForStatement() *ForStatement {
+	stmt := &ForStatement{}
+	if !p.expectPeek(LPAREN) {
+		return nil
+	}
+	p.nextToken()
+	if p.cur.Type != SEMICOLON {
+		if p.cur.Type == LET || p.cur.Type == CONST || p.cur.Type == VAR {
+			stmt.Init = p.parseLetStatement()
+		} else {
+			stmt.Init = p.parseExpressionStatement()
+		}
+	}
+	p.nextToken()
+	if p.cur.Type != SEMICOLON {
+		stmt.Condition = p.parseExpression(precLowest)
+		if !p.expectPeek(SEMICOLON) {
+			return nil
+		}
+	}
+	p.nextToken()
+	if p.cur.Type != RPAREN {
+		stmt.Update = p.parseExpression(precLowest)
+		if !p.expectPeek(RPAREN) {
+			return nil
+		}
+	}
+	p.nextToken()
+	stmt.Body = p.parseStatement()
+	return stmt
+}
+
+func (p *Parser) parseThrowStatement() *ThrowStatement {
+	p.nextToken()
+	stmt := &ThrowStatement{Value: p.parseExpression(precLowest)}
+	if p.peek.Type == SEMICOLON {
+		p.nextToken()
+	}
+	return stmt
+}
+
+func (p *Parser) parseTryStatement() *TryStatement {
+	stmt := &TryStatement{}
+	if !p.expectPeek(LBRACE) {
+		return nil
+	}
+	stmt.Block = p.parseBlockStatement()
+
+	if p.peek.Type == CATCH {
+		p.nextToken()
+		if p.peek.Type == LPAREN {
+			p.nextToken()
+			if !p.expectPeek(IDENT) {
+				return nil
+			}
+			stmt.CatchParam = p.cur.Literal
+			if !p.expectPeek(RPAREN) {
+				return nil
+			}
+		}
+		if !p.expectPeek(LBRACE) {
+			return nil
+		}
+		stmt.CatchBlock = p.parseBlockStatement()
+	}
+
+	if p.peek.Type == FINALLY {
+		p.nextToken()
+		if !p.expectPeek(LBRACE) {
+			return nil
+		}
+		stmt.FinalBlock = p.parseBlockStatement()
+	}
+
+	if stmt.CatchBlock == nil && stmt.FinalBlock == nil {
+		p.addError("try statement requires catch or finally block")
+		return nil
+	}
+	return stmt
+}
+
 func (p *Parser) parseExpressionStatement() *ExpressionStatement {
 	expr := p.parseExpression(precLowest)
 	if p.peek.Type == SEMICOLON {
@@ -260,6 +357,11 @@ func (p *Parser) parseExpression(precedence int) Expression {
 func (p *Parser) parsePrefix() Expression {
 	switch p.cur.Type {
 	case IDENT:
+		if p.peek.Type == ARROW {
+			param := p.cur.Literal
+			p.nextToken() // now on '=>'
+			return p.parseArrowBody([]string{param})
+		}
 		return &Identifier{Name: p.cur.Literal}
 	case NUMBER:
 		val, err := strconv.ParseFloat(p.cur.Literal, 64)
@@ -270,6 +372,8 @@ func (p *Parser) parsePrefix() Expression {
 		return &NumberLiteral{Value: val}
 	case STRING:
 		return &StringLiteral{Value: p.cur.Literal}
+	case TEMPLATE:
+		return p.parseTemplateLiteral(p.cur.Literal)
 	case TRUE:
 		return &BooleanLiteral{Value: true}
 	case FALSE:
@@ -283,6 +387,9 @@ func (p *Parser) parsePrefix() Expression {
 		p.nextToken()
 		return &PrefixExpression{Operator: op, Right: p.parseExpression(precPrefix)}
 	case LPAREN:
+		if params, ok := p.tryParseArrowParams(); ok {
+			return p.parseArrowBody(params)
+		}
 		p.nextToken()
 		expr := p.parseExpression(precLowest)
 		if !p.expectPeek(RPAREN) {
@@ -441,6 +548,124 @@ func (p *Parser) parseIndex(obj Expression) Expression {
 		return nil
 	}
 	return &IndexExpression{Object: obj, Index: idx}
+}
+
+func (p *Parser) tryParseArrowParams() ([]string, bool) {
+	savedLexer := *p.l
+	savedCur := p.cur
+	savedPeek := p.peek
+	savedErrs := len(p.errors)
+
+	restore := func() {
+		*p.l = savedLexer
+		p.cur = savedCur
+		p.peek = savedPeek
+		p.errors = p.errors[:savedErrs]
+	}
+
+	var params []string
+	if p.peek.Type == RPAREN {
+		p.nextToken()
+	} else {
+		for {
+			if p.peek.Type != IDENT {
+				restore()
+				return nil, false
+			}
+			p.nextToken()
+			params = append(params, p.cur.Literal)
+			if p.peek.Type == COMMA {
+				p.nextToken()
+				continue
+			}
+			break
+		}
+		if p.peek.Type != RPAREN {
+			restore()
+			return nil, false
+		}
+		p.nextToken()
+	}
+
+	if p.peek.Type != ARROW {
+		restore()
+		return nil, false
+	}
+	p.nextToken() // move onto '=>'
+	return params, true
+}
+
+func (p *Parser) parseArrowBody(params []string) Expression {
+	p.nextToken() // move past '=>'
+	var body *BlockStatement
+	if p.cur.Type == LBRACE {
+		body = p.parseBlockStatement()
+	} else {
+		expr := p.parseExpression(precLowest)
+		body = &BlockStatement{Statements: []Statement{&ReturnStatement{Value: expr}}}
+	}
+	return &FunctionLiteral{Params: params, Body: body}
+}
+
+func (p *Parser) parseTemplateLiteral(raw string) Expression {
+	tl := &TemplateLiteral{}
+	var litBuf []byte
+
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '\\' && i+1 < len(raw) {
+			i++
+			switch raw[i] {
+			case 'n':
+				litBuf = append(litBuf, '\n')
+			case 't':
+				litBuf = append(litBuf, '\t')
+			case 'r':
+				litBuf = append(litBuf, '\r')
+			default:
+				litBuf = append(litBuf, raw[i])
+			}
+			continue
+		}
+		if raw[i] == '$' && i+1 < len(raw) && raw[i+1] == '{' {
+			tl.Parts = append(tl.Parts, string(litBuf))
+			litBuf = litBuf[:0]
+			i += 2
+			start := i
+			depth := 1
+			for i < len(raw) && depth > 0 {
+				if raw[i] == '{' {
+					depth++
+				} else if raw[i] == '}' {
+					depth--
+				}
+				if depth > 0 {
+					i++
+				}
+			}
+			exprSrc := raw[start:i]
+			subParser := NewParser(NewLexer(exprSrc))
+			subProg := subParser.ParseProgram()
+			if len(subParser.Errors()) > 0 {
+				p.errors = append(p.errors, subParser.Errors()...)
+				return nil
+			}
+			if len(subProg.Statements) == 1 {
+				if es, ok := subProg.Statements[0].(*ExpressionStatement); ok {
+					tl.Exprs = append(tl.Exprs, es.Expr)
+				} else {
+					p.addError("template interpolation must be an expression")
+					return nil
+				}
+			} else {
+				p.addError("template interpolation must be a single expression")
+				return nil
+			}
+			continue
+		}
+		litBuf = append(litBuf, raw[i])
+	}
+	tl.Parts = append(tl.Parts, string(litBuf))
+	return tl
 }
 
 func (p *Parser) parseMember(obj Expression) Expression {
