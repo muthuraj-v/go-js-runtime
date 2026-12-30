@@ -45,6 +45,28 @@ func TestCompareGojaAndMiniJSParity(t *testing.T) {
 			}
 			s;
 		`},
+		{"for-break-continue", `
+			let total = 0;
+			for (let i = 0; i < 10; i = i + 1) {
+				if (i === 3) continue;
+				if (i === 7) break;
+				total = total + i;
+			}
+			total;
+		`},
+		{"arrow", `const f = (x) => x + 1; const d = n => n * 2; f(d(5));`},
+		{"try-catch-finally-throw", `
+			let fin = false;
+			try {
+				throw "boom";
+			} catch (e) {
+				console.log("caught", e);
+			} finally {
+				fin = true;
+			}
+			fin;
+		`},
+		{"template-literal", "const who = \"goja\"; `hello ${who}: ${2 + 3}`;"},
 	}
 
 	for _, tc := range cases {
@@ -75,8 +97,6 @@ func TestCompareKnownDivergences(t *testing.T) {
 		code string
 	}{
 		{"class", `class A {} new A();`},
-		{"arrow", `const f = (x) => x + 1; f(1);`},
-		{"try-catch", `try { 1; } catch (e) { 2; }`},
 		{"promise", `Promise.resolve(1);`},
 	}
 
