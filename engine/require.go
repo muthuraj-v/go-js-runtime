@@ -28,13 +28,15 @@ func (e *Engine) makeRequire(baseDir string) func(goja.FunctionCall) goja.Value 
 			return mod
 		}
 
-		if !e.perms.AllowRead {
-			panic(newPermissionError(e.vm, "read", spec))
-		}
-
 		resolved, err := resolveModulePath(baseDir, spec)
 		if err != nil {
+			if !e.perms.AllowRead {
+				panic(newPermissionError(e.vm, "read", spec))
+			}
 			panic(e.vm.NewGoError(err))
+		}
+		if !e.perms.CanRead(resolved) {
+			panic(newPermissionError(e.vm, "read", resolved))
 		}
 
 		e.recordLoadedFile(resolved)

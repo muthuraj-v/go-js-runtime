@@ -30,7 +30,7 @@ func (e *Engine) fetch(call goja.FunctionCall) goja.Value {
 		_ = reject(e.vm.NewTypeError("fetch URL cannot be empty"))
 		return e.vm.ToValue(promise)
 	}
-	if !e.perms.AllowNet {
+	if !e.perms.CanNet(rawURL) {
 		_ = reject(newPermissionError(e.vm, "net", rawURL))
 		return e.vm.ToValue(promise)
 	}
