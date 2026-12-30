@@ -152,6 +152,8 @@ func (e *Engine) Reset() {
 	setupBuffer(e)
 	setupFetch(e)
 	setupBuiltins(e)
+	setupStdlib(e)
+	setupHTTPServer(e)
 	setupEvents(e)
 	setupAssert(e)
 
