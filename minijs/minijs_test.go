@@ -139,3 +139,48 @@ func TestPersistentStateAndReset(t *testing.T) {
 		t.Fatal("expected ReferenceError after Reset()")
 	}
 }
+
+func TestForBreakContinueArrowsTryCatchAndTemplates(t *testing.T) {
+	js := New()
+	res, err := js.Run(`
+		const double = x => x * 2;
+		const add = (a, b) => { return a + b; };
+		const zero = () => 9;
+		console.log(`+"`arrows:${double(4)},${add(2,3)},${zero()}`"+`);
+
+		let sum = 0;
+		for (let i = 0; i < 10; i = i + 1) {
+			if (i === 2) continue;
+			if (i === 6) break;
+			sum = sum + i;
+		}
+		console.log(`+"`for:${sum}`"+`);
+
+		let fin = false;
+		try {
+			throw "oops";
+		} catch (e) {
+			console.log(`+"`caught:${e}`"+`);
+		} finally {
+			fin = true;
+		}
+		console.log(`+"`fin:${fin}`"+`);
+
+		// Nested try/finally inside a function must still run finally on return.
+		function withFinally() {
+			try {
+				return 42;
+			} finally {
+				console.log("cleanup");
+			}
+		}
+		console.log("ret:", withFinally());
+	`, "modern.js")
+	if err != nil {
+		t.Fatalf("modern minijs test failed: %v\noutput:\n%s", err, res.Output)
+	}
+	want := "arrows:8,5,9\nfor:13\ncaught:oops\nfin:true\ncleanup\nret: 42\n"
+	if res.Output != want {
+		t.Fatalf("got %q, want %q", res.Output, want)
+	}
+}
