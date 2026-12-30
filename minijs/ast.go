@@ -71,6 +71,51 @@ type WhileStatement struct {
 func (*WhileStatement) node() {}
 func (*WhileStatement) stmt() {}
 
+type ForStatement struct {
+	Init      Statement
+	Condition Expression
+	Update    Expression
+	Body      Statement
+}
+
+func (*ForStatement) node() {}
+func (*ForStatement) stmt() {}
+
+type BreakStatement struct{}
+
+func (*BreakStatement) node() {}
+func (*BreakStatement) stmt() {}
+
+type ContinueStatement struct{}
+
+func (*ContinueStatement) node() {}
+func (*ContinueStatement) stmt() {}
+
+type ThrowStatement struct {
+	Value Expression
+}
+
+func (*ThrowStatement) node() {}
+func (*ThrowStatement) stmt() {}
+
+type TryStatement struct {
+	Block      *BlockStatement
+	CatchParam string
+	CatchBlock *BlockStatement
+	FinalBlock *BlockStatement
+}
+
+func (*TryStatement) node() {}
+func (*TryStatement) stmt() {}
+
+type TemplateLiteral struct {
+	Parts []string
+	Exprs []Expression
+}
+
+func (*TemplateLiteral) node() {}
+func (*TemplateLiteral) expr() {}
+
 type NumberLiteral struct {
 	Value float64
 }
