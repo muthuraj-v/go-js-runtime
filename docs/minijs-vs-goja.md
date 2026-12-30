@@ -21,14 +21,17 @@ Every piece is intentionally small and readable so you can trace a line of JS al
 - Strict (`===`/`!==`) and loose (`==`/`!=`) equality, including `null == undefined`
 - `typeof` (`number`, `string`, `boolean`, `object` including `typeof null`, `undefined`, `function`)
 - `let`, `const` (enforces reassignment error), `var`
-- Lexical closures (`makeCounter`, `makeAdder`) and recursion (`fib`)
-- `if` / `else`, `while` loops, single-statement and block bodies
+- `if` / `else`, `while` loops, `for` loops, `break` / `continue`, single-statement and block bodies
+- Arrow functions (`x => x * 2`, `(a, b) => { return a + b; }`) and lexical closures (`makeCounter`, `makeAdder`)
+- `try` / `catch` / `finally` and `throw`
+- Template literals (`` `hello ${who}: ${2 + 3}` ``)
+- Recursion (`fib`)
 - Arrays & objects (literals, `.length`, member access, index get/set, sorted JSON output)
 - `console.log`, persistent REPL state + `Reset()`, call-stack limit, and execution timeout
 
 ## Known Divergences (`TestCompareKnownDivergences`)
 
-- No ES6 `class`, arrow functions (`=>`), `try`/`catch`, destructuring, template literals, `for` loops, or hoisting
+- No ES6 `class`, destructuring, `switch`, or hoisting
 - No event loop, timers, `Promise`, `fetch`, `require`, `fs`, or Web globals
 - Tree-walking AST evaluation (no bytecode compilation yet)
 
