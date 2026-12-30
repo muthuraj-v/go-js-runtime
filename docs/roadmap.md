@@ -37,6 +37,20 @@ Goja is a JS engine, not a full runtime. Here's the runtime layer built directly
 ### Phase 4 - Build My Own JS Pieces
 - [x] Experiment with writing my own lexer, parser, AST, and interpreter/VM pieces for fun (`minijs/`)
 - [x] Compare how my own code behaves against Goja (`--engine mini`, `--compare`, `engine/compare_test.go`, [docs/minijs-vs-goja.md](minijs-vs-goja.md))
+- [x] Expand `minijs/` with `for`, `break`/`continue`, arrow functions (`=>`), `try`/`catch`/`finally`/`throw`, and template literals
+
+### `v1.5.0` - Permissions, Determinism & CLI Upgrades
+- [x] Permissions & sandboxing (`--sandbox`, `--allow-net`, `--allow-read`, `--allow-write`, `--allow-env`)
+- [x] Deterministic `--seed <int64>` and `--now <RFC3339>`
+- [x] Streaming `Output` (`io.Writer`), `--check`, `--watch`, `--test` runner, `assert` module
+- [x] Multi-line REPL (`... ` prompt and `.cancel`)
+- [x] `go install github.com/muthuraj-v/go-js-runtime@latest`
+
+### Unreleased (`v1.6.0` work)
+- [x] Scoped allowlist permissions (`--allow-net=host1,host2`, `--allow-read=./dir`, `--allow-write=./out`, `--allow-env=VAR`)
+- [x] `http.createServer((req, res) => ...)` backed by Go's `net/http`
+- [x] `crypto`, `os`, `util`, `path.parse`/`format`, and async `fs.promises` extras
+- [x] 6 focused JS examples, [docs/embedding.md](embedding.md), and [CONTRIBUTING.md](../CONTRIBUTING.md)
 
 ---
 
@@ -80,7 +94,9 @@ go-js-runtime/
 │   ├── esm.go                    # pure-Go ESM import/export -> CommonJS transform
 │   ├── sourcemaps.go             # file-based & inline base64 source map loader
 │   ├── errors.go                 # error formatting with source code frames
-│   ├── builtins.go               # path, fs (sync + promises), and process
+│   ├── builtins.go               # path (incl. parse/format), fs (sync + promises), and process
+│   ├── stdlib.go                 # crypto, os, and util modules
+│   ├── http_server.go            # http.createServer backed by net/http
 │   ├── require.go                # CommonJS require() module loader
 │   ├── engine_test.go            # core engine & console tests
 │   ├── console_test.go           # console extras tests
@@ -88,14 +104,15 @@ go-js-runtime/
 │   ├── runtime_test.go           # top-level await, builtins & require tests
 │   ├── web_and_esm_test.go       # Web globals, Buffer, EventEmitter, ESM, source maps & errors tests
 │   ├── features_test.go          # permissions, determinism, streaming, check, assert & test runner tests
+│   ├── v16_test.go               # scoped perms, http.createServer, crypto, os, util & fs.promises tests
 │   ├── limits_test.go            # Goja caveats, stack limit & benchmarks
 │   ├── compare_test.go           # Goja vs minijs parity tests & benchmarks
 │   └── examples_test.go          # runs every script in examples/
 ├── minijs/
 │   ├── token.go                  # token types & keywords
-│   ├── lexer.go                  # hand-written scanner (strings, comments, line/col)
+│   ├── lexer.go                  # hand-written scanner (strings, templates, comments, line/col)
 │   ├── ast.go                    # AST node structs
-│   ├── parser.go                 # Pratt operator-precedence parser
+│   ├── parser.go                 # Pratt operator-precedence parser (arrows, for, try, templates)
 │   ├── value.go                  # runtime values, equality & formatting
 │   ├── eval.go                   # lexical env & tree-walking interpreter
 │   └── minijs_test.go            # standalone minijs unit tests
@@ -104,16 +121,26 @@ go-js-runtime/
 │   ├── es6_features.js           # classes, Map/Set, Symbol, optional chaining
 │   ├── closures_and_arrays.js    # closures, map/filter/reduce, recursion, JSON
 │   ├── errors_and_stacks.js      # try/catch/finally, custom Error, stack traces
-│   ├── timers_and_microtasks.js  # event loop ordering & interval demo
+│   ├── timers_and_microtasks.js  # event loop ordering, interval & fetch demo
 │   ├── modules_and_fs.js         # require(), path, process, fs, console extras
 │   ├── web_globals.js            # Web globals, Buffer & EventEmitter demo
 │   ├── stress_and_snippets.js    # LRU, CSV parser, diff, memo fib, matmul, async pool
-│   ├── minijs_demo.js            # shared demo producing identical output on goja & mini
-│   └── limits_probe.js           # checks which APIs exist vs missing
+│   ├── http_server.js            # ephemeral http.createServer + fetch round-trip
+│   ├── crypto_os_util.js         # crypto hash/HMAC, os info, util & path.parse/format
+│   ├── async_fs_promises.js      # fs.promises full temp-dir workflow
+│   ├── permissions_demo.js       # --sandbox vs --allow-* demo
+│   ├── determinism_demo.js       # --seed & --now demo
+│   ├── minijs_demo.js            # shared ES5 demo on goja & mini
+│   ├── minijs_modern.js          # shared for/arrow/try/template demo on goja & mini
+│   ├── limits_probe.js           # checks which APIs exist vs missing
+│   └── tests/
+│       └── sample.test.js        # built-in --test runner example
 ├── docs/
 │   ├── roadmap.md                # roadmap, notes & Goja quirks
 │   ├── goja-limits.md            # measured Goja limits, benchmarks & keep-vs-rewrite matrix
-│   └── minijs-vs-goja.md         # minijs architecture, divergences & benchmark comparison
+│   ├── minijs-vs-goja.md         # minijs architecture, divergences & benchmark comparison
+│   └── embedding.md              # embedding engine/ in Go apps
+├── CONTRIBUTING.md
 ├── go.mod
 ├── LICENSE
 └── README.md
