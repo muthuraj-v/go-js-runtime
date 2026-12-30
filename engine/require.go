@@ -45,12 +45,11 @@ func (e *Engine) makeRequire(baseDir string) func(goja.FunctionCall) goja.Value 
 			return cached.Get("exports")
 		}
 
-		data, err := os.ReadFile(resolved)
-		if err != nil {
-			panic(e.vm.NewGoError(err))
-		}
-
 		if strings.EqualFold(filepath.Ext(resolved), ".json") {
+			data, err := os.ReadFile(resolved)
+			if err != nil {
+				panic(e.vm.NewGoError(err))
+			}
 			var parsed interface{}
 			if err := json.Unmarshal(data, &parsed); err != nil {
 				panic(e.vm.NewGoError(fmt.Errorf("failed to parse JSON module %s: %w", resolved, err)))
@@ -62,6 +61,11 @@ func (e *Engine) makeRequire(baseDir string) func(goja.FunctionCall) goja.Value 
 			return val
 		}
 
+		info, err := os.Stat(resolved)
+		if err != nil {
+			panic(e.vm.NewGoError(err))
+		}
+
 		exports := e.vm.NewObject()
 		mod := e.vm.NewObject()
 		_ = mod.Set("exports", exports)
@@ -70,21 +74,30 @@ func (e *Engine) makeRequire(baseDir string) func(goja.FunctionCall) goja.Value 
 		// Cache before executing so circular require() calls receive the partial exports object.
 		e.modules[resolved] = mod
 
-		src, _ := transformESMIfNeeded(resolved, string(data))
-		wrapped := "(function(exports, require, module, __filename, __dirname) {\n" + src + "\n})"
-		slashPath := filepath.ToSlash(resolved)
-		astProg, err := parser.ParseFile(nil, slashPath, wrapped, 0, parser.WithSourceMapLoader(loadSourceMap))
-		if err != nil {
-			delete(e.modules, resolved)
-			panic(e.vm.NewGoError(err))
-		}
-		prog, err := goja.CompileAST(astProg, false)
+		entry, err := compileCachedFile(resolved, "module", info, func() (*goja.Program, bool, bool, error) {
+			data, err := os.ReadFile(resolved)
+			if err != nil {
+				return nil, false, false, err
+			}
+			src, isESM := transformESMIfNeeded(resolved, string(data))
+			wrapped := "(function(exports, require, module, __filename, __dirname) {\n" + src + "\n})"
+			slashPath := filepath.ToSlash(resolved)
+			astProg, err := parser.ParseFile(nil, slashPath, wrapped, 0, sourceMapParserOption(wrapped))
+			if err != nil {
+				return nil, isESM, false, err
+			}
+			prog, err := goja.CompileAST(astProg, false)
+			if err != nil {
+				return nil, isESM, false, err
+			}
+			return prog, isESM, false, nil
+		})
 		if err != nil {
 			delete(e.modules, resolved)
 			panic(e.vm.NewGoError(err))
 		}
 
-		fnVal, err := e.vm.RunProgram(prog)
+		fnVal, err := e.vm.RunProgram(entry.prog)
 		if err != nil {
 			delete(e.modules, resolved)
 			panic(e.vm.NewGoError(err))
