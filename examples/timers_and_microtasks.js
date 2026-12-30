@@ -1,6 +1,9 @@
 // Demo of the Phase 2 event loop: sync -> microtasks/promises -> timers -> interval.
 
 console.log("1. sync start");
+fetch("https://httpbin.org/json")
+  .then((r) => r.json())
+  .then((d) => console.log(d));
 
 setTimeout(() => {
   console.log("5. setTimeout(20ms)");
