@@ -43,6 +43,32 @@ Measured on the same machine (`Intel(R) Core(TM) i7-10610U CPU @ 1.80GHz`):
 
 **Takeaway:** Goja shines when Go does the heavy lifting (I/O, JSON, HTTP, orchestration) and scripts are glue/logic. It falls far behind V8 JIT on hot loops that allocate thousands of short-lived JS objects — V8 escape analysis eliminates those allocations entirely while Goja allocates on the Go heap.
 
+## Where Pure Go Wins (vs Node.js v24.14.0)
+
+Pure-JS CPU loops aren't the reason to pick a pure-Go runtime. Measured on the same Windows machine (`windows/amd64`, `Intel(R) Core(TM) i7-10610U CPU @ 1.80GHz`):
+
+| Metric | `go-js-runtime` | Node.js v24.14.0 | Notes |
+| --- | ---: | ---: | --- |
+| Binary size (`CGO_ENABLED=0 -trimpath -ldflags="-s -w"`) | `15.94 MB` | `87.15 MB` | **5.5x smaller** single static exe |
+| Cold startup (`-e "console.log('hi')"`, median of 15) | `17.68 ms` | `60.89 ms` | **3.4x faster** startup |
+| Peak working set (`setTimeout(..., 200)`) | `10.56 MB` | `32.72 MB` | **3.1x lower** RAM |
+| 16 parallel isolated VMs (fresh `New()` on goroutines) | `7.84 ms` | `145.34 ms` | **18.5x faster** than 16 `worker_threads` (`1.13 ms` with `engine.Pool`) |
+| `crypto.createHash("sha256")` on 4 MB `Buffer` | `11.06 ms` | `8.68 ms` | Node OpenSSL wins ~1.27x (honest!) |
+
+### `engine/` Speedups (Before -> After)
+
+Measured with `go test -run=^$ -bench="Benchmark(EngineNew|PoolReuse|RunFileRepeated|BufferAndExtractBytes|CryptoSHA256_4MB|MultiVM)" -benchmem -benchtime=500ms ./engine`:
+
+| Optimization | Before | After | Change |
+| --- | --- | --- | --- |
+| Precompiled `EventEmitter` + skip unused source maps (`EngineNew`) | `1.108 ms` / `5,110 allocs` | `1.012 ms` / `3,857 allocs` | -25% allocs |
+| Shared `*goja.Program` cache (`RunFileRepeated` + `require`) | `1.271 ms` / `5,495 allocs` | `0.892 ms` / `3,967 allocs` | **1.42x faster** |
+| O(1) `extractBytes` + direct `Buffer` slice (`BufferAndExtractBytes`) | `1.133 ms` / `13,101 allocs` | `0.078 ms` / `384 allocs` | **14.5x faster**, -97% allocs |
+| Fast `extractBytes` + direct `wrapBuffer` (`CryptoSHA256_4MB`) | `333.38 ms` / `4,194,343 allocs` | `11.06 ms` / `136 allocs` | **30.1x faster**, -99.997% allocs |
+| Opt-in `engine.Pool` + `Compile` / `RunProgram` | — | `2.57 us` / `17 allocs` | ~394x faster than `New()` |
+
+Key detail: before the `extractBytes` fast path, hashing a 4 MB `Buffer` looped with `obj.Get(strconv.Itoa(i))` once per byte — literally 4,194,343 allocations. Slicing the backing `ArrayBuffer` with `byteOffset`/`byteLength` drops it to 136 allocations total.
+
 ## Optional TypeScript / JSX Evaluation
 
 Keeping `go.mod` strictly pure Go + Goja for now (no extra dependency):
