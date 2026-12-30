@@ -1,6 +1,10 @@
 package engine
 
-import "github.com/dop251/goja"
+import (
+	"sync"
+
+	"github.com/dop251/goja"
+)
 
 const eventEmitterSource = `
 (() => {
@@ -86,8 +90,16 @@ return EventEmitter;
 })();
 `
 
+var (
+	eventEmitterOnce    sync.Once
+	eventEmitterProgram *goja.Program
+)
+
 func setupEvents(e *Engine) {
-	val, err := e.vm.RunScript("<builtin:events>", eventEmitterSource)
+	eventEmitterOnce.Do(func() {
+		eventEmitterProgram = goja.MustCompile("<builtin:events>", eventEmitterSource, false)
+	})
+	val, err := e.vm.RunProgram(eventEmitterProgram)
 	if err != nil {
 		panic(err)
 	}
