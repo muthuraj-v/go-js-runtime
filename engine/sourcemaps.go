@@ -16,6 +16,15 @@ func setupSourceMaps(e *Engine) {
 	e.vm.SetParserOptions(parser.WithSourceMapLoader(loadSourceMap))
 }
 
+// sourceMapParserOption skips source map scanning completely when a script
+// does not reference sourceMappingURL.
+func sourceMapParserOption(code string) parser.Option {
+	if strings.Contains(code, "sourceMappingURL") {
+		return parser.WithSourceMapLoader(loadSourceMap)
+	}
+	return parser.WithDisableSourceMaps
+}
+
 func loadSourceMap(mapPath string) ([]byte, error) {
 	if strings.HasPrefix(mapPath, "data:") {
 		const marker = ";base64,"
