@@ -167,6 +167,57 @@ finally { console.log("finally ran: true"); }`,
   };
 
   const benchDatasets = {
+    wins: {
+      perRowScale: true,
+      legend: [
+        { label: "go-js-runtime (pure Go)", cls: "swatch-brand" },
+        { label: "Node.js v24.14.0", cls: "swatch-node" },
+      ],
+      rows: [
+        {
+          name: "Cold startup (console.log('hi'))",
+          note: "3.4x faster — median of 15 runs",
+          bars: [
+            { label: "Go", val: 17.68, text: "17.68 ms", cls: "bar-brand" },
+            { label: "Node v24", val: 60.89, text: "60.89 ms", cls: "bar-node" },
+          ],
+        },
+        {
+          name: "Binary size (static executable)",
+          note: "5.5x smaller — CGO_ENABLED=0",
+          bars: [
+            { label: "Go", val: 15.94, text: "15.94 MB", cls: "bar-brand" },
+            { label: "Node v24", val: 87.15, text: "87.15 MB", cls: "bar-node" },
+          ],
+        },
+        {
+          name: "Peak memory (working set)",
+          note: "3.1x lower RAM — 200ms timer script",
+          bars: [
+            { label: "Go", val: 10.56, text: "10.56 MB", cls: "bar-brand" },
+            { label: "Node v24", val: 32.72, text: "32.72 MB", cls: "bar-node" },
+          ],
+        },
+        {
+          name: "16 parallel isolated VMs",
+          note: "18.5x faster fresh (1.13 ms with engine.Pool)",
+          bars: [
+            { label: "Go", val: 7.84, text: "7.84 ms", cls: "bar-brand" },
+            { label: "Node v24", val: 145.34, text: "145.34 ms", cls: "bar-node" },
+          ],
+        },
+        {
+          name: "SHA-256 on 4 MB Buffer",
+          note: "Node OpenSSL wins ~1.27x (down from 333 ms!)",
+          bars: [
+            { label: "Go", val: 11.06, text: "11.06 ms", cls: "bar-brand" },
+            { label: "Node v24", val: 8.68, text: "8.68 ms", cls: "bar-node" },
+          ],
+        },
+      ],
+      takeaway:
+        "A pure-Go runtime won't outrun V8's JIT on hot loops — it wins on tiny single binaries, fast startup, low RAM, cheap parallel VMs on goroutines, and Go host calls. Each row scales to its own max bar.",
+    },
     node: {
       legend: [
         { label: "Goja (pure Go)", cls: "swatch-brand" },
@@ -329,9 +380,12 @@ finally { console.log("finally ran: true"); }`,
         )
         .join("");
 
-      const maxVal = Math.max(...ds.rows.flatMap((r) => r.bars.map((b) => b.val)));
+      const globalMax = Math.max(...ds.rows.flatMap((r) => r.bars.map((b) => b.val)));
       benchRowsEl.innerHTML = ds.rows
         .map((row) => {
+          const maxVal = ds.perRowScale
+            ? Math.max(...row.bars.map((b) => b.val))
+            : globalMax;
           const barsHTML = row.bars
             .map((b) => {
               const pct = Math.max(1.2, (b.val / maxVal) * 100).toFixed(2);
@@ -368,7 +422,7 @@ finally { console.log("finally ran: true"); }`,
         renderBench(btn.dataset.bench);
       });
     });
-    renderBench("node");
+    renderBench("wins");
   }
 
   // Copy buttons
