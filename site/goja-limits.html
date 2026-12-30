@@ -169,6 +169,99 @@
           <strong>Takeaway:</strong> Goja shines when Go does the heavy lifting (I/O, JSON, HTTP) and scripts are glue logic. V8 pulls far ahead on tight loops that allocate thousands of short-lived objects because its JIT eliminates those allocations.
         </div>
 
+        <h2>Where pure Go wins (vs Node.js v24.14.0)</h2>
+        <p>Measured on the same Windows machine (<code>windows/amd64</code>, <code>i7-10610U @ 1.80GHz</code>):</p>
+        <div class="table-wrap">
+          <table class="docs-table">
+            <thead>
+              <tr>
+                <th>Metric</th>
+                <th class="num">go-js-runtime</th>
+                <th class="num">Node v24</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Binary size (<code>-trimpath -ldflags="-s -w"</code>)</td>
+                <td class="num">15.94 MB</td>
+                <td class="num">87.15 MB</td>
+                <td>5.5&times; smaller single static exe</td>
+              </tr>
+              <tr>
+                <td>Cold startup (<code>console.log('hi')</code>)</td>
+                <td class="num">17.68 ms</td>
+                <td class="num">60.89 ms</td>
+                <td>3.4&times; faster median of 15 runs</td>
+              </tr>
+              <tr>
+                <td>Peak memory (<code>setTimeout(..., 200)</code>)</td>
+                <td class="num">10.56 MB</td>
+                <td class="num">32.72 MB</td>
+                <td>3.1&times; lower working set</td>
+              </tr>
+              <tr>
+                <td>16 parallel isolated VMs</td>
+                <td class="num">7.84 ms</td>
+                <td class="num">145.34 ms</td>
+                <td>18.5&times; faster than <code>worker_threads</code> (1.13 ms pooled)</td>
+              </tr>
+              <tr>
+                <td><code>crypto.createHash("sha256")</code> (4&nbsp;MB)</td>
+                <td class="num">11.06 ms</td>
+                <td class="num">8.68 ms</td>
+                <td>Node OpenSSL wins ~1.27&times; (honest!)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3><code>engine/</code> speedups (before &rarr; after)</h3>
+        <div class="table-wrap">
+          <table class="docs-table">
+            <thead>
+              <tr>
+                <th>Benchmark</th>
+                <th class="num">Before</th>
+                <th class="num">After</th>
+                <th class="num">Gain</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>EngineNew</code> (precompiled events + skip unused sourcemaps)</td>
+                <td class="num">1.108 ms / 5,110</td>
+                <td class="num">1.012 ms / 3,857</td>
+                <td class="num">&minus;25% allocs</td>
+              </tr>
+              <tr>
+                <td><code>RunFileRepeated</code> (shared <code>*goja.Program</code> cache)</td>
+                <td class="num">1.271 ms / 5,495</td>
+                <td class="num">0.892 ms / 3,967</td>
+                <td class="num">1.42&times; faster</td>
+              </tr>
+              <tr>
+                <td><code>BufferAndExtractBytes</code> (O(1) backing slice)</td>
+                <td class="num">1.133 ms / 13,101</td>
+                <td class="num">0.078 ms / 384</td>
+                <td class="num">14.5&times; faster</td>
+              </tr>
+              <tr>
+                <td><code>CryptoSHA256_4MB</code> (O(1) <code>extractBytes</code>)</td>
+                <td class="num">333.38 ms / 4.19M</td>
+                <td class="num">11.06 ms / 136</td>
+                <td class="num">30.1&times; faster</td>
+              </tr>
+              <tr>
+                <td><code>PoolReuse</code> (<code>engine.Pool</code> + <code>RunProgram</code>)</td>
+                <td class="num">&mdash;</td>
+                <td class="num">2.57 &mu;s / 17</td>
+                <td class="num">~394&times; vs <code>New()</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
         <h2>Optional TypeScript / JSX evaluation</h2>
         <p>Keeping <code>go.mod</code> strictly pure Go + Goja for now preserves a ~10&nbsp;MB static binary with zero extra dependencies. Adding <code>github.com/evanw/esbuild/pkg/api</code> later remains an option if a project ever genuinely needs TS/JSX transpilation.</p>
 
