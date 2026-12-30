@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/dop251/goja"
@@ -41,6 +42,45 @@ func (a *miniAdapter) RunFile(path string) (engine.Result, error) {
 func (a *miniAdapter) Reset()                     { a.m.Reset() }
 func (a *miniAdapter) SetTimeout(d time.Duration) { a.m.SetTimeout(d) }
 
+type permFlag struct {
+	set   bool
+	allow bool
+	items []string
+}
+
+func (p *permFlag) IsBoolFlag() bool { return true }
+
+func (p *permFlag) String() string {
+	if !p.set {
+		return ""
+	}
+	if len(p.items) == 0 {
+		return fmt.Sprint(p.allow)
+	}
+	return strings.Join(p.items, ",")
+}
+
+func (p *permFlag) Set(val string) error {
+	p.set = true
+	trimmed := strings.TrimSpace(val)
+	switch strings.ToLower(trimmed) {
+	case "", "true":
+		p.allow = true
+		return nil
+	case "false":
+		p.allow = false
+		return nil
+	default:
+		p.allow = true
+		for _, part := range strings.Split(trimmed, ",") {
+			if item := strings.TrimSpace(part); item != "" {
+				p.items = append(p.items, item)
+			}
+		}
+		return nil
+	}
+}
+
 func main() {
 	evalCode := flag.String("e", "", "run inline JavaScript code")
 	timeout := flag.Duration("t", 0, "execution timeout (e.g. 5s, 200ms; 0 disables)")
@@ -50,10 +90,11 @@ func main() {
 	watch := flag.Bool("watch", false, "rerun file automatically when it or imported modules change")
 	testMode := flag.Bool("test", false, "discover and run *.test.js / *.test.mjs test files")
 	sandbox := flag.Bool("sandbox", false, "deny net, read, write, and env unless explicitly allowed")
-	allowNet := flag.Bool("allow-net", false, "allow network access via fetch()")
-	allowRead := flag.Bool("allow-read", false, "allow reading local files via fs and require()")
-	allowWrite := flag.Bool("allow-write", false, "allow writing/removing local files via fs")
-	allowEnv := flag.Bool("allow-env", false, "allow reading environment variables via process.env")
+	var allowNet, allowRead, allowWrite, allowEnv permFlag
+	flag.Var(&allowNet, "allow-net", "allow network access (optionally =host1,host2)")
+	flag.Var(&allowRead, "allow-read", "allow file reads (optionally =path1,path2)")
+	flag.Var(&allowWrite, "allow-write", "allow file writes (optionally =path1,path2)")
+	flag.Var(&allowEnv, "allow-env", "allow env vars (optionally =VAR1,VAR2)")
 	seed := flag.Int64("seed", 0, "deterministic Math.random() seed")
 	nowStr := flag.String("now", "", "freeze Date.now() / new Date() to an RFC3339 timestamp")
 	profilePath := flag.String("profile", "", "write a Goja pprof execution profile to file")
@@ -105,12 +146,16 @@ Flags:
 	}
 
 	perms := engine.AllPermissions()
-	if *sandbox || visited["allow-net"] || visited["allow-read"] || visited["allow-write"] || visited["allow-env"] {
+	if *sandbox || allowNet.set || allowRead.set || allowWrite.set || allowEnv.set {
 		perms = engine.Permissions{
-			AllowNet:   *allowNet,
-			AllowRead:  *allowRead,
-			AllowWrite: *allowWrite,
-			AllowEnv:   *allowEnv,
+			AllowNet:   allowNet.allow,
+			AllowRead:  allowRead.allow,
+			AllowWrite: allowWrite.allow,
+			AllowEnv:   allowEnv.allow,
+			NetHosts:   allowNet.items,
+			ReadPaths:  allowRead.items,
+			WritePaths: allowWrite.items,
+			EnvVars:    allowEnv.items,
 		}
 	}
 
