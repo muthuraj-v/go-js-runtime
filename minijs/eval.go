@@ -13,7 +13,19 @@ import (
 
 const maxCallDepth = 256
 
-var errTimeout = errors.New("execution timed out")
+var (
+	errTimeout     = errors.New("execution timed out")
+	breakSignal    = errors.New("break")
+	continueSignal = errors.New("continue")
+)
+
+type thrownError struct {
+	val Value
+}
+
+func (e *thrownError) Error() string {
+	return e.val.Format(false)
+}
 
 // Result mirrors engine.Result so Goja and minijs outputs compare directly.
 type Result struct {
@@ -252,11 +264,97 @@ func (e *Engine) evalStatement(stmt Statement, env *Environment) (Value, error) 
 			}
 			val, err := e.evalStatement(s.Body, env)
 			if err != nil {
+				if errors.Is(err, breakSignal) {
+					break
+				}
+				if errors.Is(err, continueSignal) {
+					continue
+				}
 				return nil, err
 			}
 			last = val
 		}
 		return last, nil
+
+	case *ForStatement:
+		loopEnv := newEnvironment(env)
+		if s.Init != nil {
+			if _, err := e.evalStatement(s.Init, loopEnv); err != nil {
+				return nil, err
+			}
+		}
+		var last Value = UndefinedVal
+		for {
+			if err := e.checkCtx(); err != nil {
+				return nil, err
+			}
+			if s.Condition != nil {
+				cond, err := e.evalExpr(s.Condition, loopEnv)
+				if err != nil {
+					return nil, err
+				}
+				if !cond.IsTruthy() {
+					break
+				}
+			}
+			val, err := e.evalStatement(s.Body, loopEnv)
+			if err != nil {
+				if errors.Is(err, breakSignal) {
+					break
+				}
+				if !errors.Is(err, continueSignal) {
+					return nil, err
+				}
+			} else {
+				last = val
+			}
+			if s.Update != nil {
+				if _, err := e.evalExpr(s.Update, loopEnv); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return last, nil
+
+	case *BreakStatement:
+		return nil, breakSignal
+
+	case *ContinueStatement:
+		return nil, continueSignal
+
+	case *ThrowStatement:
+		val, err := e.evalExpr(s.Value, env)
+		if err != nil {
+			return nil, err
+		}
+		return nil, &thrownError{val: val}
+
+	case *TryStatement:
+		val, err := e.evalStatement(s.Block, env)
+		if err != nil && s.CatchBlock != nil {
+			// Never swallow control-flow signals or timeouts.
+			if !errors.Is(err, breakSignal) && !errors.Is(err, continueSignal) && !errors.Is(err, context.DeadlineExceeded) {
+				var ret *returnSignal
+				if !errors.As(err, &ret) {
+					catchEnv := newEnvironment(env)
+					if s.CatchParam != "" {
+						var thrown Value = &String{Val: err.Error()}
+						var te *thrownError
+						if errors.As(err, &te) {
+							thrown = te.val
+						}
+						catchEnv.define(s.CatchParam, thrown, false)
+					}
+					val, err = e.evalStatement(s.CatchBlock, catchEnv)
+				}
+			}
+		}
+		if s.FinalBlock != nil {
+			if _, fErr := e.evalStatement(s.FinalBlock, env); fErr != nil {
+				return nil, fErr
+			}
+		}
+		return val, err
 
 	default:
 		return nil, fmt.Errorf("unknown statement %T", stmt)
@@ -273,6 +371,19 @@ func (e *Engine) evalExpr(expr Expression, env *Environment) (Value, error) {
 		return &Number{Val: x.Value}, nil
 	case *StringLiteral:
 		return &String{Val: x.Value}, nil
+	case *TemplateLiteral:
+		var b strings.Builder
+		for i, part := range x.Parts {
+			b.WriteString(part)
+			if i < len(x.Exprs) {
+				v, err := e.evalExpr(x.Exprs[i], env)
+				if err != nil {
+					return nil, err
+				}
+				b.WriteString(v.Format(false))
+			}
+		}
+		return &String{Val: b.String()}, nil
 	case *BooleanLiteral:
 		return boolVal(x.Value), nil
 	case *NullLiteral:
