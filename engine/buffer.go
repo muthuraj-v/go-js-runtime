@@ -10,62 +10,66 @@ import (
 	"github.com/dop251/goja"
 )
 
+func (e *Engine) wrapBuffer(owned []byte) *goja.Object {
+	vm := e.vm
+	u8 := e.bytesToUint8Array(owned).(*goja.Object)
+	_ = u8.Set("_isBuffer", true)
+	_ = u8.Set("toString", func(fc goja.FunctionCall) goja.Value {
+		enc := "utf8"
+		if arg := fc.Argument(0); arg != nil && !goja.IsUndefined(arg) && !goja.IsNull(arg) {
+			enc = strings.ToLower(arg.String())
+		}
+		switch enc {
+		case "hex":
+			return vm.ToValue(hex.EncodeToString(owned))
+		case "base64":
+			return vm.ToValue(base64.StdEncoding.EncodeToString(owned))
+		default:
+			return vm.ToValue(string(owned))
+		}
+	})
+	_ = u8.Set("equals", func(fc goja.FunctionCall) goja.Value {
+		other := fc.Argument(0)
+		return vm.ToValue(bytes.Equal(owned, extractBytes(other)))
+	})
+	_ = u8.Set("slice", func(fc goja.FunctionCall) goja.Value {
+		start := 0
+		end := len(owned)
+		if s := fc.Argument(0); s != nil && !goja.IsUndefined(s) {
+			start = int(s.ToInteger())
+			if start < 0 {
+				start = len(owned) + start
+			}
+		}
+		if en := fc.Argument(1); en != nil && !goja.IsUndefined(en) {
+			end = int(en.ToInteger())
+			if end < 0 {
+				end = len(owned) + end
+			}
+		}
+		if start < 0 {
+			start = 0
+		}
+		if end > len(owned) {
+			end = len(owned)
+		}
+		if start > end {
+			start = end
+		}
+		copied := make([]byte, end-start)
+		copy(copied, owned[start:end])
+		return e.wrapBuffer(copied)
+	})
+	return u8
+}
+
 func setupBuffer(e *Engine) {
 	vm := e.vm
 
-	var makeBuffer func(data []byte) *goja.Object
-	makeBuffer = func(data []byte) *goja.Object {
+	makeBuffer := func(data []byte) *goja.Object {
 		copied := make([]byte, len(data))
 		copy(copied, data)
-		u8 := e.bytesToUint8Array(copied).(*goja.Object)
-		_ = u8.Set("_isBuffer", true)
-		_ = u8.Set("toString", func(fc goja.FunctionCall) goja.Value {
-			enc := "utf8"
-			if arg := fc.Argument(0); arg != nil && !goja.IsUndefined(arg) && !goja.IsNull(arg) {
-				enc = strings.ToLower(arg.String())
-			}
-			raw := extractBytes(u8)
-			switch enc {
-			case "hex":
-				return vm.ToValue(hex.EncodeToString(raw))
-			case "base64":
-				return vm.ToValue(base64.StdEncoding.EncodeToString(raw))
-			default:
-				return vm.ToValue(string(raw))
-			}
-		})
-		_ = u8.Set("equals", func(fc goja.FunctionCall) goja.Value {
-			other := fc.Argument(0)
-			return vm.ToValue(bytes.Equal(extractBytes(u8), extractBytes(other)))
-		})
-		_ = u8.Set("slice", func(fc goja.FunctionCall) goja.Value {
-			raw := extractBytes(u8)
-			start := 0
-			end := len(raw)
-			if s := fc.Argument(0); s != nil && !goja.IsUndefined(s) {
-				start = int(s.ToInteger())
-				if start < 0 {
-					start = len(raw) + start
-				}
-			}
-			if en := fc.Argument(1); en != nil && !goja.IsUndefined(en) {
-				end = int(en.ToInteger())
-				if end < 0 {
-					end = len(raw) + end
-				}
-			}
-			if start < 0 {
-				start = 0
-			}
-			if end > len(raw) {
-				end = len(raw)
-			}
-			if start > end {
-				start = end
-			}
-			return makeBuffer(raw[start:end])
-		})
-		return u8
+		return e.wrapBuffer(copied)
 	}
 
 	bufObj := vm.NewObject()
